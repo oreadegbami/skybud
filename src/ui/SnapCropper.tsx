@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { extractInkFromCanvas } from '../vision/extractInk';
 import type { InkCutout, SceneIntent } from '../core/schema';
 import { primeAudioContext } from '../ai/client';
+import { SketchPad } from './SketchPad';
 
 interface Props {
   mode: 'companion' | 'page';
@@ -22,6 +23,7 @@ export function SnapCropper({ mode, onCancel, onConfirm }: Props) {
   const [userNote, setUserNote] = useState('');
   const [cutout, setCutout] = useState<InkCutout | null>(null);
   const [rawCropUrl, setRawCropUrl] = useState('');
+  const [drawing, setDrawing] = useState(false);
 
   const stageRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ startX: number; startY: number } | null>(null);
@@ -86,10 +88,14 @@ export function SnapCropper({ mode, onCancel, onConfirm }: Props) {
     dragRef.current = null;
   };
 
+  if (drawing) {
+    return <SketchPad mode={mode} onCancel={() => setDrawing(false)} onConfirm={onConfirm} />;
+  }
+
   return (
     <section className="panel">
       <div className="row between">
-        <h2>{mode === 'companion' ? 'Snap Your Friend' : 'Snap Notebook Page'}</h2>
+        <h2>{mode === 'companion' ? 'Snap or Draw Your Friend' : 'Snap / Draw Page'}</h2>
         <button className="btn ghost small" onClick={onCancel}>
           Back
         </button>
@@ -117,7 +123,11 @@ export function SnapCropper({ mode, onCancel, onConfirm }: Props) {
               Upload Photo
               <input type="file" accept="image/*" hidden onChange={(e) => onFile(e.target.files?.[0])} />
             </label>
+            <button type="button" className="btn draw-btn grow" onClick={() => setDrawing(true)}>
+              ✎ Draw Here
+            </button>
           </div>
+          <small className="muted">No paper? Draw right on your screen.</small>
         </div>
       ) : (
         <>

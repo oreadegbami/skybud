@@ -64,9 +64,11 @@ const TRUCK_PATHS = `
 const HEART_PATHS = `
   <g fill="none" stroke="STROKE" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
     <path d="M 240 232 C 165 182, 130 128, 168 92 C 194 68, 228 84, 240 112 C 252 84, 286 68, 312 92 C 350 128, 315 182, 240 232 Z"/>
-    <text x="150" y="278" fill="STROKE" stroke="none" font-family="cursive, sans-serif" font-size="22">Rough day... needed a break</text>
   </g>
 `;
+
+// Handwritten caption lives ONLY on the paper layer, so the lifted cutout (heart) never double-draws it.
+const HEART_CAPTION = `<text x="150" y="278" fill="STROKE" stroke="none" font-family="cursive, sans-serif" font-size="22">Rough day... needed a break</text>`;
 
 export const SAMPLE_FIXTURES: SampleFixture[] = [
   {
@@ -153,7 +155,7 @@ export const SAMPLE_FIXTURES: SampleFixture[] = [
     label: '4. Living Journal Note',
     subtitle: 'Mood-reactive heart + calm response',
     intent: 'journal_card',
-    paperSvgDataUrl: svgToDataUrl(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 320">${RULED_BG}${HEART_PATHS.replaceAll('STROKE', '#1e3a8a')}</svg>`),
+    paperSvgDataUrl: svgToDataUrl(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 320">${RULED_BG}${HEART_PATHS.replaceAll('STROKE', '#1e3a8a')}${HEART_CAPTION.replaceAll('STROKE', '#1e3a8a')}</svg>`),
     cutoutSvgDataUrl: svgToDataUrl(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 320">${HEART_PATHS.replaceAll('STROKE', '#FE53BB')}</svg>`),
     scene: {
       version: 1,

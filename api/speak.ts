@@ -1,41 +1,50 @@
 import { checkRateLimit, getGeminiClient, MODELS } from './_lib/gemini.js';
+import { ensureWav } from './_lib/wav.js';
 
 /**
- * TTS proxy for gemini-3.8-flash-tts (Role 3 expands audio encoding/voice tuning).
- * Returns 503 cleanly when offline or unconfigured so client falls back to Web Speech API.
+ * Gemini TTS proxy. Default model gemini-3.8-flash-lite-tts (override with GEMINI_TTS_MODEL),
+ * falls back to gemini-3.8-flash-tts once. Always returns playable audio/wav (RIFF header added
+ * when Gemini returns headerless 24 kHz 16-bit mono PCM). 503 when unconfigured so the client
+ * falls back to the Web Speech API.
  */
 export async function POST(req: Request): Promise<Response> {
   if (!checkRateLimit(req, 60)) {
     return Response.json({ error: 'Rate limit exceeded' }, { status: 429 });
   }
-  const ai = getGeminiClient();
+  const ai = getGeminiClient('v1beta'); // speech generation is v1beta-only
   if (!ai) {
     return Response.json({ error: 'GEMINI_API_KEY not configured' }, { status: 503 });
   }
+  let body: { text?: string; voiceName?: string };
   try {
-    const body = (await req.json()) as { text?: string; voiceName?: string };
-    const text = (body.text || '').trim().slice(0, 350);
-    if (!text) return Response.json({ error: 'Empty text' }, { status: 400 });
-
-    const res = await ai.models.generateContent({
-      model: MODELS.tts,
-      contents: [{ role: 'user', parts: [{ text }] }],
-      config: {
-        responseModalities: ['AUDIO'],
-        speechConfig: {
-          voiceConfig: { prebuiltVoiceConfig: { voiceName: body.voiceName || 'Puck' } },
-        },
-      },
-    });
-    const part = res.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data);
-    if (!part?.inlineData?.data) {
-      return Response.json({ error: 'No audio returned' }, { status: 502 });
-    }
-    return Response.json({
-      mimeType: part.inlineData.mimeType || 'audio/wav',
-      audioBase64: part.inlineData.data,
-    });
-  } catch (err) {
-    return Response.json({ error: (err as Error).message }, { status: 500 });
+    body = (await req.json()) as { text?: string; voiceName?: string };
+  } catch {
+    return Response.json({ error: 'Bad JSON' }, { status: 400 });
   }
+  const text = (body.text || '').trim().slice(0, 350);
+  if (!text) return Response.json({ error: 'Empty text' }, { status: 400 });
+
+  const models = [MODELS.tts, MODELS.ttsFallback].filter((m, i, a) => m && a.indexOf(m) === i);
+  let lastErr = 'No audio returned';
+  for (const model of models) {
+    try {
+      const res = await ai.models.generateContent({
+        model,
+        contents: [{ role: 'user', parts: [{ text }] }],
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: { prebuiltVoiceConfig: { voiceName: body.voiceName || 'Puck' } },
+          },
+        },
+      });
+      const part = res.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data);
+      if (!part?.inlineData?.data) continue;
+      const wav = ensureWav(new Uint8Array(Buffer.from(part.inlineData.data, 'base64')), part.inlineData.mimeType);
+      return Response.json({ mimeType: 'audio/wav', model, audioBase64: Buffer.from(wav).toString('base64') });
+    } catch (err) {
+      lastErr = (err as Error).message;
+    }
+  }
+  return Response.json({ error: lastErr }, { status: 502 });
 }

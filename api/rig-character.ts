@@ -1,3 +1,4 @@
+import { CharacterRigSchema } from '../src/core/schema.js';
 import { checkRateLimit, getGeminiClient, MODELS, stripDataUrlPrefix } from './_lib/gemini.js';
 
 export async function POST(req: Request): Promise<Response> {
@@ -45,8 +46,27 @@ All coordinates must be normalized floats in [0, 1] relative to the image bounds
       config: { responseMimeType: 'application/json' },
     });
 
-    const parsed = JSON.parse(res.text || '{}');
-    return Response.json({ rig: parsed });
+    let raw: unknown;
+    try {
+      raw = JSON.parse(res.text || '{}');
+    } catch {
+      return Response.json({ error: 'Rigger returned non-JSON' }, { status: 502 });
+    }
+    // Validate server-side; the client attaches its own id + texture afterwards.
+    const checked = CharacterRigSchema.safeParse({
+      ...(typeof raw === 'object' && raw ? raw : {}),
+      id: 'rig_ai',
+      name: charName,
+      textureDataUrl: '',
+    });
+    if (!checked.success) {
+      return Response.json(
+        { error: 'Rig JSON failed CharacterRig validation', issues: checked.error.issues.slice(0, 5) },
+        { status: 502 },
+      );
+    }
+    const { id: _id, textureDataUrl: _tex, ...rig } = checked.data;
+    return Response.json({ rig });
   } catch (err) {
     return Response.json({ error: (err as Error).message }, { status: 500 });
   }

@@ -55,7 +55,18 @@ function buildOfflineScene(cutout: InkCutout, hintIntent: SceneIntent, userNote:
     const wheels = cutout.detectedCircles.slice(0, 2).map((c, idx) => ({
       id: `wheel_${idx}`,
       label: `Wheel ${idx + 1}`,
-      bbox: [Math.max(0, c.cx - c.r), Math.max(0, c.cy - c.r), Math.min(1, c.r * 2), Math.min(1, c.r * 2)] as [number, number, number, number],
+      // r is normalized by max(w, h); convert to per-axis fractions so wheels stay round on 3:2 pages
+      bbox: (() => {
+        const m = Math.max(cutout.width, cutout.height);
+        const rx = (c.r * m) / Math.max(1, cutout.width);
+        const ry = (c.r * m) / Math.max(1, cutout.height);
+        return [
+          Math.max(0, c.cx - rx),
+          Math.max(0, c.cy - ry),
+          Math.max(0.01, Math.min(1, rx * 2)),
+          Math.max(0.01, Math.min(1, ry * 2)),
+        ] as [number, number, number, number];
+      })(),
       role: 'wheel' as const,
     }));
     return {
@@ -207,8 +218,7 @@ export async function sendChatTurn(params: {
   };
 }
 
-/** Speak text via browser Web Speech API (instant, zero cost) or Gemini TTS when wired. */
-export function speakCompanion(text: string): void {
+function speakWebSpeech(text: string): void {
   try {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     window.speechSynthesis.cancel();
@@ -219,4 +229,59 @@ export function speakCompanion(text: string): void {
   } catch {
     /* ignore */
   }
+}
+
+let currentSource: AudioBufferSourceNode | null = null;
+let speakSeq = 0;
+
+function base64ToArrayBuffer(b64: string): ArrayBuffer {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out.buffer;
+}
+
+/**
+ * Speak as the companion. Online: Gemini TTS via /api/speak (WAV), played through the primed
+ * AudioContext. Offline, or on any failure/timeout: instant Web Speech API fallback.
+ */
+export function speakCompanion(text: string, online = false): void {
+  const mySeq = ++speakSeq;
+  try {
+    currentSource?.stop();
+  } catch {
+    /* ignore */
+  }
+  currentSource = null;
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) window.speechSynthesis.cancel();
+  if (!online || !text.trim()) {
+    speakWebSpeech(text);
+    return;
+  }
+  void (async () => {
+    try {
+      const res = await fetch('/api/speak', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text }),
+        signal: AbortSignal.timeout(9_000),
+      });
+      if (!res.ok) throw new Error(`speak ${res.status}`);
+      const json = (await res.json()) as { audioBase64?: string };
+      if (!json.audioBase64) throw new Error('no audio');
+      if (mySeq !== speakSeq) return; // a newer line superseded this one
+      primeAudioContext();
+      const ctx = sharedAudioCtx;
+      if (!ctx) throw new Error('no audio ctx');
+      const buf = await ctx.decodeAudioData(base64ToArrayBuffer(json.audioBase64));
+      if (mySeq !== speakSeq) return;
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.start();
+      currentSource = src;
+    } catch {
+      if (mySeq === speakSeq) speakWebSpeech(text);
+    }
+  })();
 }

@@ -1,3 +1,4 @@
+import { LivingSceneSchema } from '../src/core/schema.js';
 import { checkRateLimit, getGeminiClient, MODELS, stripDataUrlPrefix } from './_lib/gemini.js';
 
 export async function POST(req: Request): Promise<Response> {
@@ -57,8 +58,21 @@ If intent is "toybox" with a vehicle, include a mountVehicle step targeting the 
       config: { responseMimeType: 'application/json' },
     });
 
-    const parsed = JSON.parse(res.text || '{}');
-    return Response.json({ scene: parsed });
+    let raw: unknown;
+    try {
+      raw = JSON.parse(res.text || '{}');
+    } catch {
+      return Response.json({ error: 'Director returned non-JSON' }, { status: 502 });
+    }
+    // Server-side contract check: never ship an unvalidated scene to the client.
+    const checked = LivingSceneSchema.safeParse(raw);
+    if (!checked.success) {
+      return Response.json(
+        { error: 'Director JSON failed LivingScene validation', issues: checked.error.issues.slice(0, 5) },
+        { status: 502 },
+      );
+    }
+    return Response.json({ scene: checked.data });
   } catch (err) {
     return Response.json({ error: (err as Error).message }, { status: 500 });
   }

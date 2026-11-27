@@ -155,7 +155,7 @@ export function App() {
       <header className="topbar">
         <button className="brand" onClick={() => setView('shelf')}>
           <span className="dot" />
-          <strong>SKY</strong>MATE <small>v0.1</small>
+          <strong>SKY</strong>MATE <small>v0.2</small>
         </button>
         <button
           className={`mode-pill ${online ? 'on' : 'off'}`}
@@ -188,7 +188,7 @@ export function App() {
 
             <div className="row wrap">
               <button className="btn primary grow" onClick={() => setView('snap_page')}>
-                Snap Notebook Page
+                Snap / Draw Page
               </button>
               <button className="btn grow" onClick={() => setView('snap_companion')}>
                 Draw / Redraw Friend

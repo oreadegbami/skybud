@@ -1,6 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CharacterRig, LivingScene } from '../core/schema';
 import { solveSeriesRlcMna } from '../sim/circuitMna';
+import {
+  createVehicleWorld,
+  disposeVehicleWorld,
+  stepVehicle,
+  vehicleGeometryFromObjects,
+  type VehicleGeometry,
+  type VehicleWorld,
+} from '../sim/vehiclePhysics';
 import { primeAudioContext, sendChatTurn, speakCompanion } from '../ai/client';
 
 interface Props {
@@ -30,7 +38,13 @@ export function LivingStage({ scene, companion, rawPhotoUrl, cutoutUrl, memories
 
   // Vehicle pedal controls for Toybox mode
   const pedalRef = useRef<-1 | 0 | 1>(0);
-  const truckState = useRef({ x: 0, vx: 0, wheelAngle: 0 });
+  const truckState = useRef({ x: 0, y: 0, vx: 0, wheelAngle: 0 });
+  const physRef = useRef<{
+    world: VehicleWorld;
+    geo: VehicleGeometry;
+    body: HTMLCanvasElement | null;
+    wheels: HTMLCanvasElement[];
+  } | null>(null);
   const charState = useRef({ x: 0.2, y: 0.76, targetX: 0.25, targetY: 0.76, mood: 'happy', mounted: false });
 
   // Live deterministic MNA circuit solution (recomputed instantly when sliders move!)
@@ -59,9 +73,9 @@ export function LivingStage({ scene, companion, rawPhotoUrl, cutoutUrl, memories
       charState.current.mounted = true;
     } else if (step.op === 'speak') {
       setSpeech(step.text);
-      speakCompanion(step.text);
+      speakCompanion(step.text, online);
     }
-  }, [scene, stepIdx]);
+  }, [scene, stepIdx, online]);
 
   // Auto-advance choreography beats smoothly
   useEffect(() => {
@@ -77,7 +91,72 @@ export function LivingStage({ scene, companion, rawPhotoUrl, cutoutUrl, memories
     return () => timers.forEach((t) => window.clearTimeout(t));
   }, [scene]);
 
-  // Main 60 FPS Living Canvas Loop (Role 2 upgrades character deformation to PixiJS v8 MeshPlane)
+  // Toybox: matter-js world (gravity, rolling momentum, ramp bounce, wheel spin) built from the drawn vehicle
+  useEffect(() => {
+    if (scene.intent !== 'toybox') {
+      physRef.current = null;
+      return;
+    }
+    const W = 480;
+    const H = 320;
+    const geo = vehicleGeometryFromObjects(scene.objects, W, H);
+    const s = geo.scale;
+    const avgR = (geo.wheels[0].r + geo.wheels[1].r) / 2;
+    const world = createVehicleWorld(W, H, {
+      chassisW: geo.chassis.w * s,
+      chassisH: geo.chassis.h * s,
+      wheelR: avgR * s,
+      wheelAnchors: geo.wheels.map((w) => ({ x: (w.cx - geo.chassis.cx) * s, y: (w.cy - geo.chassis.cy) * s })),
+    });
+    const ph = { world, geo, body: null as HTMLCanvasElement | null, wheels: [] as HTMLCanvasElement[] };
+    physRef.current = ph;
+
+    // Pre-cut sprites: vehicle body with the drawn wheels erased, plus one sprite per wheel (they spin)
+    const img = new Image();
+    img.onload = () => {
+      // Normalize to the stage frame first (SVG cutouts may report a default intrinsic size)
+      const frame = document.createElement('canvas');
+      frame.width = W;
+      frame.height = H;
+      frame.getContext('2d')!.drawImage(img, 0, 0, W, H);
+      const ix = 1;
+      const iy = 1;
+      const src = frame;
+      const sp = geo.sprite;
+      const body = document.createElement('canvas');
+      body.width = Math.max(1, Math.round(sp.w));
+      body.height = Math.max(1, Math.round(sp.h));
+      const bctx = body.getContext('2d')!;
+      bctx.drawImage(src, sp.x * ix, sp.y * iy, sp.w * ix, sp.h * iy, 0, 0, sp.w, sp.h);
+      bctx.globalCompositeOperation = 'destination-out';
+      for (const w of geo.wheels) {
+        bctx.beginPath();
+        bctx.arc(w.cx - sp.x, w.cy - sp.y, w.r * 1.08, 0, Math.PI * 2);
+        bctx.fill();
+      }
+      ph.body = body;
+      ph.wheels = geo.wheels.map((w) => {
+        const d = Math.max(2, Math.round(w.r * 2.2));
+        const c = document.createElement('canvas');
+        c.width = d;
+        c.height = d;
+        const wctx = c.getContext('2d')!;
+        wctx.beginPath();
+        wctx.arc(d / 2, d / 2, w.r * 1.08, 0, Math.PI * 2);
+        wctx.clip();
+        wctx.drawImage(src, (w.cx - d / 2) * ix, (w.cy - d / 2) * iy, d * ix, d * iy, 0, 0, d, d);
+        return c;
+      });
+    };
+    img.src = cutoutUrl;
+
+    return () => {
+      disposeVehicleWorld(world);
+      if (physRef.current === ph) physRef.current = null;
+    };
+  }, [scene, cutoutUrl]);
+
+  // Main 60 FPS Living Canvas Loop (Canvas 2D; toybox physics via matter-js)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -132,25 +211,76 @@ export function LivingStage({ scene, companion, rawPhotoUrl, cutoutUrl, memories
       // 3. Lifted user ink cutout (animated by intent!)
       if (cutImg.complete && cutImg.naturalWidth > 0) {
         ctx.save();
-        if (scene.intent === 'toybox') {
-          // Physics-driven horizontal driving + suspension bounce!
-          truckState.current.vx += pedalRef.current * 420 * dt;
-          truckState.current.vx *= 0.94;
-          truckState.current.x += truckState.current.vx * dt;
-          if (truckState.current.x > W * 0.55) truckState.current.x = -W * 0.55;
-          if (truckState.current.x < -W * 0.55) truckState.current.x = W * 0.55;
-          truckState.current.wheelAngle += truckState.current.vx * dt * 0.05;
-          const bounce = Math.sin(tSec * 14) * Math.min(4, Math.abs(truckState.current.vx) * 0.02);
-          ctx.translate(truckState.current.x, bounce);
+        const ph = scene.intent === 'toybox' ? physRef.current : null;
+        if (ph) {
+          // Real rigid-body physics: gravity, momentum, ramp hops, spinning drawn wheels
+          const st = stepVehicle(ph.world, pedalRef.current, dt * 1000);
+          const { geo } = ph;
+          const sc = geo.scale;
+          ctx.shadowColor = '#00F5A0';
+          ctx.shadowBlur = 12;
+          // ground line + ramp hint
+          ctx.save();
+          ctx.strokeStyle = 'rgba(0, 245, 160, 0.35)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(0, H - 22);
+          ctx.lineTo(W * 0.74 - 45, H - 22);
+          ctx.lineTo(W * 0.74 + 45, H - 40);
+          ctx.lineTo(W * 0.74 + 45, H - 22);
+          ctx.lineTo(W, H - 22);
+          ctx.stroke();
+          ctx.restore();
+          if (ph.body) {
+            ctx.save();
+            ctx.translate(st.x, st.y);
+            ctx.rotate(st.angle);
+            ctx.scale(sc, sc);
+            ctx.drawImage(ph.body, geo.sprite.x - geo.chassis.cx, geo.sprite.y - geo.chassis.cy, geo.sprite.w, geo.sprite.h);
+            ctx.restore();
+          }
+          st.wheels.forEach((w, i) => {
+            ctx.save();
+            ctx.translate(w.x, w.y);
+            ctx.rotate(w.angle);
+            const spr = ph.wheels[i];
+            if (spr) {
+              const d = spr.width * sc;
+              ctx.drawImage(spr, -d / 2, -d / 2, d, d);
+            }
+            // neon spoke so the spin reads even on a perfectly round drawn wheel
+            ctx.strokeStyle = '#08F7FE';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(-w.r * 0.7, 0);
+            ctx.lineTo(w.r * 0.7, 0);
+            ctx.stroke();
+            ctx.restore();
+          });
+          truckState.current.x = st.x - W / 2;
+          truckState.current.y = st.y - (geo.chassis.h * sc) / 2 - 34;
+          truckState.current.vx = st.speed;
+          truckState.current.wheelAngle = st.wheels[0]?.angle ?? 0;
+        } else if (scene.intent === 'character') {
+          // Idle breathing + gentle sway, pivoting at the feet so the drawing feels alive
+          const breathe = 1 + 0.028 * Math.sin(tSec * 2.1);
+          const swayA = 0.035 * Math.sin(tSec * 1.25);
+          const lift = 2.5 * Math.sin(tSec * 2.1);
+          ctx.translate(W / 2, H * 0.92);
+          ctx.rotate(swayA);
+          ctx.scale(1 / Math.sqrt(breathe), breathe);
+          ctx.translate(-W / 2, -H * 0.92 - lift);
         } else if (scene.intent === 'journal_card') {
           const beat = 1 + 0.055 * Math.pow(Math.max(0, Math.sin(tSec * 3.6)), 4);
           ctx.translate(W / 2, H / 2);
           ctx.scale(beat, beat);
           ctx.translate(-W / 2, -H / 2);
         }
-        ctx.shadowColor = scene.intent === 'journal_card' ? '#FE53BB' : '#08F7FE';
-        ctx.shadowBlur = 12;
-        ctx.drawImage(cutImg, 0, 0, W, H);
+        if (!ph) {
+          ctx.shadowColor = scene.intent === 'journal_card' ? '#FE53BB' : '#08F7FE';
+          ctx.shadowBlur = 12;
+          ctx.drawImage(cutImg, 0, 0, W, H);
+        }
         ctx.restore();
       }
 
@@ -261,7 +391,7 @@ export function LivingStage({ scene, companion, rawPhotoUrl, cutoutUrl, memories
 
       if (scene.intent !== 'character' && compImg.complete && compImg.naturalWidth > 0) {
         const cx = cs.mounted ? W * 0.5 + truckState.current.x : cs.x * W;
-        const cy = cs.mounted ? H * 0.48 : cs.y * H + bob;
+        const cy = cs.mounted ? (physRef.current ? truckState.current.y : H * 0.48) : cs.y * H + bob;
         const size = 96;
         ctx.save();
         ctx.translate(cx, cy);
@@ -318,7 +448,7 @@ export function LivingStage({ scene, companion, rawPhotoUrl, cutoutUrl, memories
     });
     charState.current.mood = mood;
     setSpeech(reply);
-    speakCompanion(reply);
+    speakCompanion(reply, online);
     setChatBusy(false);
   };
 

@@ -3,7 +3,7 @@
  *
  * Verified against real phone photos of blue ballpoint ink on curved, shadowed lined paper:
  *  1. Separable O(W*H) per-channel box-blur illumination normalization (erases hand shadows).
- *  2. Weighted blue/green/red absorbance score (0.45*absB + 0.35*absG + 0.20*absR).
+ *  2. Weighted blue/green/red absorbance score (0.35*absB + 0.45*absG + 0.20*absR; green leads because blue biro absorbs G strongly while cyan rules absorb mostly R).
  *  3. Local ruling-angle deskew (-12°..+12° maximizing row 30th-percentile variance).
  *  4. Capped horizontal row-percentile subtraction (strips faint notebook lines while keeping dark wires).
  *  5. Two-threshold hysteresis connected-component filter (drops dust, keeps pen curves).
@@ -198,8 +198,8 @@ export function extractInkFromRgba(
     const ag = Math.max(0, Math.min(1, 1 - gP[i] / (bgG[i] + 1e-4)));
     const ab = Math.max(0, Math.min(1, 1 - bP[i] / (bgB[i] + 1e-4)));
     absR[i] = ar;
-    // Blue/black biro absorbs strongly across B & G; pale cyan ruled lines absorb mainly R
-    inkScore[i] = 0.45 * ab + 0.35 * ag + 0.2 * ar;
+    // Blue biro reflects B and absorbs G (and R); pale cyan rules absorb mainly R, so G absorbance leads
+    inkScore[i] = 0.35 * ab + 0.45 * ag + 0.2 * ar;
   }
 
   const tiltDeg = opts.deskew === false ? 0 : estimateTiltDeg(absR, w, h);

@@ -2,7 +2,7 @@ import { GoogleGenAI } from '@google/genai';
 
 const hits = new Map<string, { count: number; resetAt: number }>();
 
-export function checkRateLimit(req: Request, maxPerHour = 35): boolean {
+export function checkRateLimit(req: Request, maxPerHour = 30): boolean {
   const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'local';
   const now = Date.now();
   const entry = hits.get(ip);
@@ -15,10 +15,10 @@ export function checkRateLimit(req: Request, maxPerHour = 35): boolean {
   return true;
 }
 
-export function getGeminiClient(): GoogleGenAI | null {
+export function getGeminiClient(apiVersion?: 'v1' | 'v1beta'): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) return null;
-  return new GoogleGenAI({ apiKey });
+  return apiVersion ? new GoogleGenAI({ apiKey, apiVersion }) : new GoogleGenAI({ apiKey });
 }
 
 export function stripDataUrlPrefix(dataUrl: string): { mimeType: string; data: string } {
@@ -30,5 +30,6 @@ export function stripDataUrlPrefix(dataUrl: string): { mimeType: string; data: s
 export const MODELS = {
   director: process.env.GEMINI_DIRECTOR_MODEL || 'gemini-3.8-flash',
   chat: process.env.GEMINI_CHAT_MODEL || 'gemini-3.5-flash-lite',
-  tts: process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts',
+  tts: process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-lite-tts',
+  ttsFallback: 'gemini-3.8-flash-tts',
 };
