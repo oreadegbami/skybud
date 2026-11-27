@@ -1,8 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import fc from 'fast-check';
 import { ChatTurnResponseSchema, parseVisualPayload, VisualStagePayloadSchema } from '../src/core/visualSchema';
+import { buildSleekCarMotionScene } from '../src/core/motionPresets';
 
-describe('v0.3 Split-Stage Visual Contract (PBT)', () => {
+describe('v0.4 Motion Scene & Split-Stage Visual Contract (PBT)', () => {
   it('never throws on arbitrary malformed visual payloads', () => {
     fc.assert(
       fc.property(fc.anything(), (raw) => {
@@ -15,11 +16,12 @@ describe('v0.3 Split-Stage Visual Contract (PBT)', () => {
     );
   });
 
-  it('validates math_board and vector_vehicle chat turn responses cleanly', () => {
+  it('validates math_board and bespoke borderless motion_scene chat responses', () => {
     const mathTurn = {
-      reply: 'Easy. Move 4 across, divide by 2, x is 2.',
+      reply: 'Move 4 across, divide by 2, x is 2.',
       feeling: 'effortlessly sharp',
       mood: 'confident',
+      visualAction: 'replace',
       visual: {
         kind: 'math_board',
         title: 'Solving 2x + 4 = 8',
@@ -32,16 +34,14 @@ describe('v0.3 Split-Stage Visual Contract (PBT)', () => {
     };
     expect(ChatTurnResponseSchema.safeParse(mathTurn).success).toBe(true);
 
+    const motionCar = buildSleekCarMotionScene('#38bdf8', 'coupe');
+    expect(VisualStagePayloadSchema.safeParse(motionCar).success).toBe(true);
     const carTurn = {
-      reply: 'Cleaned up your sketch and dropped it on the hills.',
+      reply: 'Redrew your coupe cleanly with smooth vector motion.',
       feeling: 'hyped',
       mood: 'hype',
-      visual: {
-        kind: 'vector_vehicle',
-        title: 'Redrawn Sports Car',
-        mood: 'hype',
-        vehicle: { style: 'sports', color: '#38bdf8', terrain: 'hills', speed: 'fast' },
-      },
+      visualAction: 'replace',
+      visual: motionCar,
     };
     expect(ChatTurnResponseSchema.safeParse(carTurn).success).toBe(true);
   });

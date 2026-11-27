@@ -17,16 +17,8 @@ export type GeminiVoiceName = (typeof GEMINI_VOICES)[number]['id'];
 
 export const ALLOWED_VOICE_NAMES = new Set<string>(GEMINI_VOICES.map((v) => v.id));
 
-export const PersonaIdSchema = z.enum([
-  'sky',
-  'gojo',
-  'charlotte',
-  'thor',
-  'thanos',
-  'wick',
-  'haaland',
-  'custom',
-]);
+/** Open-ended string ID so users can cast & save unlimited custom personas. */
+export const PersonaIdSchema = z.string().min(1).max(64);
 export type PersonaId = z.infer<typeof PersonaIdSchema>;
 
 export const PersonaProfileSchema = z.object({
@@ -40,6 +32,8 @@ export const PersonaProfileSchema = z.object({
   catchphrases: z.array(z.string().max(80)).max(5).default([]),
   directive: z.string().min(1).max(600),
   greeting: z.string().min(1).max(220),
+  isCustom: z.boolean().optional(),
+  createdAt: z.number().optional(),
 });
 export type PersonaProfile = z.infer<typeof PersonaProfileSchema>;
 
@@ -137,25 +131,95 @@ export const BUILTIN_PERSONAS: PersonaProfile[] = [
   },
 ];
 
-export function getPersonaById(id: string, custom?: PersonaProfile | null): PersonaProfile {
-  if (id === 'custom' && custom) return custom;
+const ACCENT_PALETTE = ['#38bdf8', '#818cf8', '#34d399', '#fbbf24', '#f472b6', '#a855f7', '#fb7185', '#2dd4bf'];
+
+function hashString(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h);
+}
+
+/**
+ * Auto-casts the best-matching Gemini TTS voice & editorial accent color
+ * from any character name or archetype description.
+ */
+export function inferPersonaDefaults(
+  name: string,
+  vibe = '',
+): { voiceName: GeminiVoiceName; accentColor: string } {
+  const text = `${name} ${vibe}`.toLowerCase();
+  const hash = hashString(name.trim().toLowerCase() || 'mate');
+
+  let voiceName: GeminiVoiceName;
+  if (/\b(queen|lady|duchess|princess|empress|wanda|makima|mikasa|nami|robin|shuri|hermione|woman|female|girl|sister|mom|aunt|aria|cleo)\b/.test(text)) {
+    voiceName = /\b(warm|soft|kind|calm|gentle|poetic)\b/.test(text) ? 'Aoede' : 'Kore';
+  } else if (/\b(villain|titan|darth|vader|sukuna|madara|kratos|batman|grim|dark|gravel|boss|king)\b/.test(text)) {
+    voiceName = 'Algenib';
+  } else if (/\b(god|warrior|viking|captain|commander|booming|hero|epic|all might|goku|vegeta)\b/.test(text)) {
+    voiceName = 'Orus';
+  } else if (/\b(deadpan|quiet|assassin|ninja|kakashi|itachi|levi|batman|sarcastic|stoic|cold|chill|silent|sherlock|house)\b/.test(text)) {
+    voiceName = 'Alnilam';
+  } else if (/\b(engineer|developer|linus|torvalds|staff|architect|professor|lecturer|blunt|ruthless|direct|strict)\b/.test(text)) {
+    voiceName = 'Iapetus';
+  } else if (/\b(stark|iron man|rick|deadpool|cocky|genius|energetic|hype|flash|spider|naruto|luffy)\b/.test(text)) {
+    voiceName = 'Fenrir';
+  } else if (/\b(mentor|therapist|friend|warm|grounded|uncle|iroh|wise|coach)\b/.test(text)) {
+    voiceName = 'Sulafat';
+  } else {
+    const pool: GeminiVoiceName[] = ['Puck', 'Fenrir', 'Kore', 'Orus', 'Alnilam', 'Iapetus', 'Aoede', 'Sulafat'];
+    voiceName = pool[hash % pool.length];
+  }
+
+  const accentColor = ACCENT_PALETTE[hash % ACCENT_PALETTE.length];
+  return { voiceName, accentColor };
+}
+
+export function getPersonaById(
+  id: string,
+  customOrList?: PersonaProfile | PersonaProfile[] | null,
+): PersonaProfile {
+  if (Array.isArray(customOrList)) {
+    const match = customOrList.find((p) => p.id === id);
+    if (match) return match;
+  } else if (customOrList && (customOrList.id === id || id === 'custom')) {
+    return customOrList;
+  }
   return BUILTIN_PERSONAS.find((p) => p.id === id) ?? BUILTIN_PERSONAS[0];
 }
 
-export function createCustomPersona(name: string, vibe: string, voiceName: GeminiVoiceName = 'Puck'): PersonaProfile {
-  const cleanName = name.trim().slice(0, 32) || 'Custom Mate';
-  const cleanVibe = vibe.trim().slice(0, 200) || 'honest, witty, opinionated friend who tells it straight';
-  const safeVoice = ALLOWED_VOICE_NAMES.has(voiceName) ? voiceName : 'Puck';
+export function createCustomPersona(
+  name: string,
+  vibe = '',
+  voiceName?: GeminiVoiceName,
+  explicitId?: string,
+): PersonaProfile {
+  const cleanName = name.trim().slice(0, 36) || 'Custom Mate';
+  const cleanVibe = vibe.trim().slice(0, 200);
+  const inferred = inferPersonaDefaults(cleanName, cleanVibe);
+  const safeVoice = voiceName && ALLOWED_VOICE_NAMES.has(voiceName) ? voiceName : inferred.voiceName;
+  const slug = cleanName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_|_$/g, '')
+    .slice(0, 22);
+  const id = explicitId || `custom_${slug || 'mate'}_${Date.now().toString(36).slice(-4)}`;
+  const effectiveStyle = cleanVibe || `Authentic ${cleanName} energy — direct, honest, opinionated, zero chatbot fluff.`;
+
   return {
-    id: 'custom',
+    id,
     name: cleanName,
-    roleLabel: 'Custom persona',
+    roleLabel: cleanVibe ? cleanVibe.slice(0, 44) : 'Custom cast',
     voiceName: safeVoice,
-    accentColor: '#818cf8',
-    speakingStyle: cleanVibe,
-    emotionalStyle: `Expressive and authentically in character as ${cleanName}; openly shares feelings and doubts.`,
+    accentColor: inferred.accentColor,
+    speakingStyle: effectiveStyle,
+    emotionalStyle: `Expressive and authentically in character as ${cleanName}; openly shares feelings, skepticism, and doubts.`,
     catchphrases: [],
-    directive: `Act authentically as ${cleanName} (${cleanVibe}). Be honest, opinionated, and human — never sound like a generic AI assistant, push back when something is flawed, and say directly if you don't know a term.`,
-    greeting: `Hey — ${cleanName} here. Show me what we're working on and let's get into it.`,
+    directive: `Act authentically as ${cleanName} (${effectiveStyle}). Be honest, sharp, and opinionated — never sound like a generic AI assistant, push back when something is flawed, and say directly if you don't understand a term or handwriting.`,
+    greeting: `${cleanName} here. Show me what we're working on — I'll give it to you straight.`,
+    isCustom: true,
+    createdAt: Date.now(),
   };
 }

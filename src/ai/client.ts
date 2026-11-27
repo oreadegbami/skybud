@@ -15,6 +15,9 @@ import {
 } from '../core/visualSchema';
 import { trySolveMathOffline } from '../core/mathSolver';
 import { buildStoryFromPrompt } from '../core/storyBuilder';
+import { buildSleekCarMotionScene } from '../core/motionPresets';
+
+export type ReasoningMode = 'auto' | 'fast' | 'deep';
 
 let sharedAudioCtx: AudioContext | null = null;
 let currentSource: AudioBufferSourceNode | null = null;
@@ -30,10 +33,6 @@ function notifySpeaking(active: boolean): void {
   speakingListener?.(active);
 }
 
-/**
- * Call synchronously inside click/tap handlers BEFORE awaiting fetch('/api/...').
- * Keeps mobile Chrome & iOS Safari from locking audio playback after network latency.
- */
 export function primeAudioContext(): void {
   try {
     if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
@@ -99,11 +98,6 @@ function speakWebSpeech(text: string, mySeq: number): void {
   }
 }
 
-/**
- * Single-channel character voice playback (prevents overlapping double-audio bugs!).
- * Online: calls /api/speak with the active persona's voiceName.
- * Offline or failure: Web Speech API fallback.
- */
 export function speakCompanion(text: string, online = false, voiceName = 'Puck'): void {
   stopSpeaking();
   const clean = text.trim();
@@ -154,25 +148,47 @@ export function speakCompanion(text: string, online = false, voiceName = 'Puck')
   })();
 }
 
-/** Smart offline visual + honest reply builder when Wi-Fi/API is unavailable. */
-function buildOfflineNotebookTurn(params: {
+/**
+ * Pure helper resolving how the top stage updates after a turn.
+ * Guarantees we NEVER get stuck recycling a previous animation (e.g. an old car) on unrelated turns!
+ */
+export function resolveNextStageVisual(
+  current: VisualStagePayload | null,
+  response: Pick<ChatTurnResponse, 'visual' | 'visualAction'>,
+): VisualStagePayload | null {
+  if (response.visualAction === 'keep') {
+    return response.visual ?? current;
+  }
+  if (response.visualAction === 'clear') {
+    return null;
+  }
+  // 'replace' or default: use new visual if present, else clear stale stage
+  return response.visual ?? null;
+}
+
+/**
+ * Smart offline fallback.
+ * CRITICAL FIX: Never misclassify arbitrary handwriting scribbles with 2+ loops (like "I like it")
+ * as a car! Only animate a vehicle when explicitly requested by text.
+ */
+export function buildOfflineNotebookTurn(params: {
   message: string;
   persona: PersonaProfile;
   imageMode?: 'doodle' | 'photo';
   hasImage?: boolean;
-  detectedCircles?: number;
 }): ChatTurnResponse {
   const msg = params.message.trim();
   const lower = msg.toLowerCase();
 
-  // 1. Offline algebraic / arithmetic math animation!
+  // 1. Offline algebraic / arithmetic math animation
   if (msg) {
     const solved = trySolveMathOffline(msg);
     if (solved) {
       return {
-        reply: `${solved.answerText}`,
+        reply: solved.answerText,
         feeling: 'sharp',
         mood: 'confident',
+        visualAction: 'replace',
         visual: solved.visual,
         notebookTitle: solved.visual.title,
         memorySummary: `Solved "${msg}" step-by-step on the whiteboard.`,
@@ -180,27 +196,29 @@ function buildOfflineNotebookTurn(params: {
     }
   }
 
-  // 2b. Story / narrative requests ("write a story...", "animate a story about...", "once upon...")
+  // 2. Story requests
   if (/\b(story|tale|once upon|scene where|character who|traveler|adventure)\b/.test(lower) && msg.length > 10) {
     const storyVisual = buildStoryFromPrompt(msg, params.persona.accentColor);
     return {
-      reply: `I set up a 3-beat animated storyboard for that on top. Tell me if you want a darker mood, a plot twist, or a different setting.`,
+      reply: `Built a 3-beat animated storyboard on top for that. Tell me if you want a plot twist, a darker sky, or a different setting.`,
       feeling: 'drawn in',
       mood: 'curious',
+      visualAction: 'replace',
       visual: storyVisual,
       notebookTitle: storyVisual.title,
       memorySummary: `Animated a short story: "${msg.slice(0, 120)}".`,
     };
   }
 
-  // 2. Circuit keywords
+  // 3. Explicit circuit keywords
   if (/\b(rlc|circuit|resistor|inductor|capacitor|voltage|ohm|current)\b/.test(lower)) {
     const vMatch = lower.match(/(\d+(?:\.\d+)?)\s*v\b/);
     const rMatch = lower.match(/(\d+(?:\.\d+)?)\s*(?:ohm|Ω|r\b)/);
     return {
-      reply: `Got the RLC circuit up on top right now — live MNA current is running. Tap the Controls drawer if you want to push the voltage or resistance harder.`,
+      reply: `RLC circuit is live on top with real MNA transient math. Open Tune RLC if you want to stress-test higher voltage or damping.`,
       feeling: 'locked in',
       mood: 'confident',
+      visualAction: 'replace',
       visual: {
         kind: 'circuit_lab',
         title: 'Live RLC Circuit Lab',
@@ -217,7 +235,7 @@ function buildOfflineNotebookTurn(params: {
               : lower.includes('resistor')
                 ? 'resistor'
                 : 'battery',
-          caption: 'Real-time Modified Nodal Analysis (MNA) waveform',
+          caption: 'Live Modified Nodal Analysis (MNA) waveform',
         },
       },
       notebookTitle: 'RLC Circuit Lab',
@@ -225,85 +243,42 @@ function buildOfflineNotebookTurn(params: {
     };
   }
 
-  // 3. Vehicle / car / truck / drive keywords or wheel-detected doodle!
-  if (
-    /\b(car|truck|vehicle|drive|race|hill|ramp|fast|sports|offroad|wheel)\b/.test(lower) ||
-    (params.hasImage && (params.detectedCircles ?? 0) >= 2)
-  ) {
-    const style = lower.includes('truck')
-      ? 'truck'
-      : lower.includes('sport') || lower.includes('fast')
-        ? 'sports'
-        : lower.includes('offroad') || lower.includes('jeep')
-          ? 'offroad'
-          : 'sedan';
-    const terrain = lower.includes('ramp') || lower.includes('jump')
-      ? 'ramp'
-      : lower.includes('city')
-        ? 'city'
-        : lower.includes('flat')
-          ? 'flat'
-          : 'hills';
-    const speed = lower.includes('fast') || lower.includes('race')
-      ? 'fast'
-      : lower.includes('slow')
-        ? 'slow'
-        : lower.includes('jump') || lower.includes('stunt')
-          ? 'stunt'
-          : 'cruise';
+  // 4. Explicit vehicle request ONLY (never triggered blindly by circle loops in handwriting!)
+  if (/\b(car|truck|vehicle|coupe|sports car)\b/.test(lower)) {
+    const style = lower.includes('truck') ? 'truck' : 'coupe';
+    const vis = buildSleekCarMotionScene(params.persona.accentColor, style);
     return {
-      reply: params.hasImage
-        ? `Redrew your sketch into a clean ${style} and put it on the road — no clunky pedals needed. Tap the canvas to boost it, or tell me to make it climb a ramp.`
-        : `Put a clean ${style} on the ${terrain} road up top. Tap the stage to bounce it or tell me what to change next.`,
+      reply: `Redrew that as a clean ${style} with smooth vector motion up top — no clunky pedals. Tell me if you want it faster or on a different scene.`,
       feeling: 'hyped',
       mood: 'hype',
-      visual: {
-        kind: 'vector_vehicle',
-        title: `Auto-Redrawn ${style[0].toUpperCase() + style.slice(1)}`,
-        mood: 'hype',
-        vehicle: {
-          style,
-          color: params.persona.accentColor,
-          terrain,
-          speed,
-          label: `${params.persona.name}'s Ride`,
-          caption: 'Auto-redrawn vector physics · tap stage to boost',
-        },
-      },
-      notebookTitle: `Living ${style[0].toUpperCase() + style.slice(1)}`,
-      memorySummary: `Auto-redrew and animated a ${style} on ${terrain} terrain.`,
+      visualAction: 'replace',
+      visual: vis,
+      notebookTitle: vis.title,
+      memorySummary: `Animated a sleek ${style}.`,
     };
   }
 
-  // 4. Generic image in offline mode
+  // 5. Image sent while offline -> be brutally honest instead of hallucinating a car!
   if (params.hasImage) {
     return {
-      reply: `I pulled your ${params.imageMode === 'doodle' ? 'doodle' : 'photo'} onto the stage, but I'm in Offline Mode right now so I can't actually read what's inside it yet. Switch Online AI on — or tell me what it is (like "car", "circuit", or an equation) and I'll animate it right now.`,
-      feeling: 'blunt',
+      reply: `Straight up: I can't read your ${params.imageMode === 'doodle' ? 'scribble' : 'photo'} while I'm in Offline Mode, and I'm not going to fake it and guess wrong. Switch Online AI back on — or type what you drew — and I'll animate it cleanly.`,
+      feeling: 'honest',
       mood: 'blunt',
-      visual: {
-        kind: 'mood_ambient',
-        title: params.imageMode === 'doodle' ? 'Sketch Received (Offline)' : 'Photo Received (Offline)',
-        mood: 'curious',
-        ambient: {
-          theme: 'electric',
-          headline: 'Offline Mode Active',
-          caption: 'Tell me what it is or turn Online AI on for full vision redraw.',
-        },
-      },
+      visualAction: 'clear',
+      visual: null,
     };
   }
 
-  // 5. Honest offline conversational reply
+  // 6. Plain offline chat -> clear stale visuals cleanly!
   return {
-    reply: `Real talk — I'm running offline right now, so I can't pull full AI answers for "${msg}". Try giving me an equation like "solve 2x + 4 = 8", ask for an RLC circuit or a car, or switch Online AI back on.`,
+    reply: `Real talk — I'm running offline right now, so I can't give you a full AI answer to "${msg}". Give me a math equation (like "solve 2x + 4 = 8"), a story prompt, or an RLC circuit — or switch Online AI on.`,
     feeling: 'honest',
     mood: 'blunt',
+    visualAction: 'clear',
     visual: null,
   };
 }
 
-/** Primary v0.3 unified turn: handles text, doodles, and real photos in one clean notebook chat loop. */
 export async function sendNotebookTurn(params: {
   message: string;
   history: Array<{ role: 'user' | 'companion'; text: string }>;
@@ -312,9 +287,9 @@ export async function sendNotebookTurn(params: {
   memories: string[];
   persona: PersonaProfile;
   online: boolean;
+  reasoningMode?: ReasoningMode;
   imageDataUrl?: string;
   imageMode?: 'doodle' | 'photo';
-  detectedCircles?: number;
 }): Promise<{ response: ChatTurnResponse; mode: 'online' | 'offline' }> {
   if (!params.online) {
     return {
@@ -323,13 +298,11 @@ export async function sendNotebookTurn(params: {
         persona: params.persona,
         imageMode: params.imageMode,
         hasImage: Boolean(params.imageDataUrl),
-        detectedCircles: params.detectedCircles,
       }),
       mode: 'offline',
     };
   }
 
-  for (let attempt = 0; attempt < 2; attempt++) {
   try {
     const res = await fetch('/api/chat-turn', {
       method: 'POST',
@@ -342,10 +315,11 @@ export async function sendNotebookTurn(params: {
         activeVisualKind: params.activeVisual?.kind,
         memories: params.memories.slice(0, 6),
         persona: params.persona,
+        reasoningMode: params.reasoningMode || 'auto',
         imageDataUrl: params.imageDataUrl,
         imageMode: params.imageMode,
       }),
-      signal: AbortSignal.timeout(params.imageDataUrl ? 35_000 : 25_000),
+      signal: AbortSignal.timeout(params.imageDataUrl || params.reasoningMode === 'deep' ? 35_000 : 22_000),
     });
 
     if (!res.ok) throw new Error(`chat-turn ${res.status}`);
@@ -357,7 +331,6 @@ export async function sendNotebookTurn(params: {
   } catch {
     /* clean offline fallback below */
   }
-  }
 
   return {
     response: buildOfflineNotebookTurn({
@@ -365,13 +338,12 @@ export async function sendNotebookTurn(params: {
       persona: params.persona,
       imageMode: params.imageMode,
       hasImage: Boolean(params.imageDataUrl),
-      detectedCircles: params.detectedCircles,
     }),
     mode: 'offline',
   };
 }
 
-// --- Legacy v0.2 helper exports preserved so existing tests & integrations stay green ---
+// --- Legacy v0.2 helper exports preserved so existing tests stay green ---
 function buildOfflineScene(cutout: InkCutout, hintIntent: SceneIntent, userNote: string): LivingScene {
   if (hintIntent === 'circuit') {
     return {

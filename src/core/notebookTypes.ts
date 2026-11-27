@@ -12,7 +12,6 @@ export interface NotebookMessage {
   attachmentKind?: 'doodle' | 'photo';
   visual?: VisualStagePayload | null;
   voiceName?: string;
-  personaName?: string;
   createdAt: number;
 }
 
@@ -30,6 +29,7 @@ export interface NotebookThread {
 export interface StoredSettings {
   key: 'active_persona';
   personaId: PersonaId;
+  /** Legacy single-slot custom persona (kept for seamless v0.3 -> v0.4 migration) */
   customPersona?: PersonaProfile;
   voiceEnabled: boolean;
 }

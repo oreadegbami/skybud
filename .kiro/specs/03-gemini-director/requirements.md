@@ -1,7 +1,6 @@
-# Spec 03: Gemini Multimodal Director & Episodic Memory
+# Spec 03: Smart Model Routing, Open-Ended Personas & Character Voice
 
 ## EARS Requirements
-- **REQ-3.1:** WHEN a compressed sketch is posted to `/api/rig-character`, THE SERVER SHALL call `gemini-3.8-flash` with structured JSON output and return a Zod-validated `CharacterRig`.
-- **REQ-3.2:** WHEN a notebook page crop + optional user prompt + last 5 episodic memories are posted to `/api/direct-scene`, THE SERVER SHALL return a Zod-validated `LivingScene`.
-- **REQ-3.3:** IF the Gemini API returns malformed JSON, times out, or exceeds rate limits, THE CLIENT SHALL fall back to deterministic offline scene compilation with zero unhandled exceptions.
-- **REQ-3.4:** THE SERVER SHALL never expose `GEMINI_API_KEY` to browser bundles and SHALL enforce per-IP rate limiting.
+- **REQ-3.1:** WHEN a user submits a prompt or image to `/api/chat-turn`, THE SERVER SHALL select an ordered model chain (`gemini-3.8-flash`, `gemini-4-hydrogen`, `gemini-3.5-flash-lite`) based on complexity and the user's `Deep` toggle.
+- **REQ-3.2:** WHEN a user casts any custom character or role in `PersonaPickerSheet`, THE SYSTEM SHALL auto-infer a fitting Gemini TTS voice and accent color, persist the persona to IndexedDB (`customPersonas`), and inject radical honesty + unknown-term admission rules into the system prompt.
+- **REQ-3.3:** WHEN speaking a reply via `/api/speak`, THE SERVER SHALL synthesize audio using the active persona's `voiceName` and wrap headerless 24 kHz PCM in a canonical 44-byte RIFF/WAV header.

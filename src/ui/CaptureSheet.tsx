@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import { SketchPad } from './SketchPad';
-import { extractInkFromCanvas } from '../vision/extractInk';
 import type { InkCutout, SceneIntent } from '../core/schema';
 import { primeAudioContext } from '../ai/client';
 
@@ -9,22 +8,22 @@ export interface CapturedMediaPayload {
   uploadJpegDataUrl: string;
   mode: 'doodle' | 'photo';
   note: string;
-  detectedCircles: number;
 }
 
 interface Props {
+  initialTab?: 'pick' | 'draw';
   onClose: () => void;
   onSendMedia: (payload: CapturedMediaPayload) => void;
 }
 
 /**
  * WebView-resilient media capture sheet:
- * - Avoids `display: none` on file inputs (Android WebViews often ignore clicks on `hidden` inputs).
- * - Provides live `getUserMedia` camera capture with automatic file-input fallback if WebView blocks camera streams.
- * - Includes the in-app Scribble Pad ("Draw Here") for zero-paper sketching.
+ * - "Notebook Pad" opens directly into the full-screen (100dvh) expandable SketchPad.
+ * - "Camera" uses live getUserMedia with automatic native picker fallback.
+ * - "Upload Photo" uses a real label-wrapped non-display:none file input so Android WebViews don't silently drop taps.
  */
-export function CaptureSheet({ onClose, onSendMedia }: Props) {
-  const [tab, setTab] = useState<'pick' | 'camera' | 'draw' | 'crop'>('pick');
+export function CaptureSheet({ initialTab = 'pick', onClose, onSendMedia }: Props) {
+  const [tab, setTab] = useState<'pick' | 'camera' | 'draw' | 'crop'>(initialTab);
   const [imgEl, setImgEl] = useState<HTMLImageElement | null>(null);
   const [note, setNote] = useState('');
   const [camError, setCamError] = useState('');
@@ -54,6 +53,7 @@ export function CaptureSheet({ onClose, onSendMedia }: Props) {
     setTab('camera');
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
+        setTab('pick');
         fileInputRef.current?.click();
         return;
       }
@@ -68,8 +68,8 @@ export function CaptureSheet({ onClose, onSendMedia }: Props) {
       }
     } catch {
       stopCamera();
-      setCamError('Live camera preview blocked here — opening native picker instead.');
-      fileInputRef.current?.click();
+      setTab('pick');
+      setCamError('Camera preview is blocked in this in-app browser — tap Upload Photo or open this link in Chrome.');
     }
   };
 
@@ -86,7 +86,7 @@ export function CaptureSheet({ onClose, onSendMedia }: Props) {
       setImgEl(img);
       setTab('crop');
     };
-    img.src = c.toDataURL('image/jpeg', 0.85);
+    img.src = c.toDataURL('image/jpeg', 0.86);
   };
 
   const handleFileChange = (files: FileList | null) => {
@@ -116,14 +116,12 @@ export function CaptureSheet({ onClose, onSendMedia }: Props) {
     c.width = w;
     c.height = h;
     c.getContext('2d')!.drawImage(imgEl, 0, 0, w, h);
-    const jpeg = c.toDataURL('image/jpeg', 0.84);
-    const extracted = extractInkFromCanvas(c, { cleanStrength: 0.52 });
+    const jpeg = c.toDataURL('image/jpeg', 0.85);
     onSendMedia({
       previewUrl: jpeg,
       uploadJpegDataUrl: jpeg,
       mode: 'photo',
       note: note.trim(),
-      detectedCircles: extracted.detectedCircles.length,
     });
   };
 
@@ -137,26 +135,20 @@ export function CaptureSheet({ onClose, onSendMedia }: Props) {
       previewUrl: p.rawCropDataUrl,
       uploadJpegDataUrl: p.cutout.uploadJpegDataUrl,
       mode: 'doodle',
-      note: p.userNote || (p.intent === 'toybox' ? 'Animate this vehicle' : p.intent === 'circuit' ? 'Explain this circuit' : ''),
-      detectedCircles: p.cutout.detectedCircles.length,
+      note: p.userNote,
     });
   };
 
+  // Full-screen expandable notebook directly — no cramped modal wrapper!
   if (tab === 'draw') {
-    return (
-      <div className="sheet-backdrop" onClick={onClose}>
-        <div className="sheet-card wide" onClick={(e) => e.stopPropagation()}>
-          <SketchPad mode="page" onCancel={() => setTab('pick')} onConfirm={handleSketchConfirm} />
-        </div>
-      </div>
-    );
+    return <SketchPad mode="page" onCancel={onClose} onConfirm={handleSketchConfirm} />;
   }
 
   return (
     <div className="sheet-backdrop" onClick={onClose}>
       <div className="sheet-card" onClick={(e) => e.stopPropagation()}>
-        <div className="row between mb-8">
-          <h3>Add Sketch or Photo</h3>
+        <div className="row between mb-10">
+          <strong className="sheet-title">Attach to Notebook</strong>
           <button
             type="button"
             className="mini-btn"
@@ -171,46 +163,51 @@ export function CaptureSheet({ onClose, onSendMedia }: Props) {
 
         {webViewHint && (
           <p className="wv-banner">
-            In-app browser detected. If camera/gallery doesn't open, tap the menu and choose <strong>Open in Chrome</strong>.
+            In-app browser detected. If camera or gallery won&apos;t open, tap the top menu and pick <strong>Open in Chrome</strong>.
           </p>
         )}
         {camError && <p className="wv-banner">{camError}</p>}
 
         {tab === 'pick' && (
           <div className="capture-actions">
-            <button type="button" className="action-tile" onClick={() => void startLiveCamera()}>
-              <strong>📷 Camera</strong>
-              <span>Snap a page or diagram</span>
-            </button>
-            <button type="button" className="action-tile" onClick={() => fileInputRef.current?.click()}>
-              <strong>🖼️ Upload Image</strong>
-              <span>Pick from gallery / files</span>
-            </button>
             <button type="button" className="action-tile accent" onClick={() => setTab('draw')}>
-              <strong>✎ Scribble Pad</strong>
-              <span>Draw right on screen</span>
+              <strong>Write / Draw</strong>
+              <span>Full-screen expandable pad</span>
             </button>
+            <button type="button" className="action-tile" onClick={() => void startLiveCamera()}>
+              <strong>Camera</strong>
+              <span>Snap real paper</span>
+            </button>
+            <label className="action-tile">
+              <strong>Upload Photo</strong>
+              <span>Gallery or files</span>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                className="native-file-overlay"
+                onChange={(e) => handleFileChange(e.target.files)}
+              />
+            </label>
           </div>
         )}
-
-        {/* Accessible, non-display:none file input so WebViews allow triggering */}
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*"
-          className="sr-file-input"
-          onChange={(e) => handleFileChange(e.target.files)}
-        />
 
         {tab === 'camera' && (
           <div className="cam-box">
             <video ref={videoRef} playsInline muted autoPlay className="cam-video" />
             <div className="row gap-8 mt-8">
-              <button type="button" className="btn ghost grow" onClick={() => { stopCamera(); setTab('pick'); }}>
+              <button
+                type="button"
+                className="btn ghost grow"
+                onClick={() => {
+                  stopCamera();
+                  setTab('pick');
+                }}
+              >
                 Cancel
               </button>
               <button type="button" className="btn primary grow" onClick={snapFromVideo}>
-                Capture Frame
+                Capture
               </button>
             </div>
           </div>
@@ -221,8 +218,8 @@ export function CaptureSheet({ onClose, onSendMedia }: Props) {
             <img src={imgEl.src} alt="Selected preview" className="photo-preview" />
             <input
               type="text"
-              className="composer-text"
-              placeholder="What should we do with this? (optional)"
+              className="composer-text full mt-8"
+              placeholder="Optional question or note about this image…"
               value={note}
               onChange={(e) => setNote(e.target.value)}
             />
@@ -231,7 +228,7 @@ export function CaptureSheet({ onClose, onSendMedia }: Props) {
                 Change
               </button>
               <button type="button" className="btn primary grow" onClick={confirmPhoto}>
-                Send & Animate
+                Send
               </button>
             </div>
           </div>

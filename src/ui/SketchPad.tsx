@@ -2,41 +2,68 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'rea
 import type { InkCutout, SceneIntent } from '../core/schema';
 import { primeAudioContext } from '../ai/client';
 import { buildStrokeCutout, countInkPixels, MIN_INK_PIXELS, type Stroke } from '../vision/strokeCutout';
+import {
+  computeStrokeCropBounds,
+  fitWithinMaxEdge,
+  growNotebookHeight,
+  NOTEBOOK_INITIAL_HEIGHT,
+  NOTEBOOK_MAX_HEIGHT,
+  NOTEBOOK_WIDTH,
+} from '../vision/notebookCanvas';
 
-const PAD_W = 480;
-const PAD_H = 320;
 const PENS = [
-  { id: 'biro', label: 'Blue Biro', color: '#1e3a8a' },
-  { id: 'black', label: 'Black Pen', color: '#111827' },
+  { id: 'ink', label: 'Ink', color: '#e2e8f0', paperColor: '#111827' },
+  { id: 'blue', label: 'Blue', color: '#38bdf8', paperColor: '#1d4ed8' },
+  { id: 'emerald', label: 'Green', color: '#34d399', paperColor: '#047857' },
+  { id: 'rose', label: 'Red', color: '#fb7185', paperColor: '#be123c' },
 ] as const;
-const SIZES = { thin: 3, medium: 6 } as const;
+
+const SIZES = { fine: 3.2, bold: 6.5 } as const;
 
 interface Props {
-  mode: 'companion' | 'page';
+  mode?: 'companion' | 'page';
   onCancel: () => void;
   onConfirm: (payload: { rawCropDataUrl: string; cutout: InkCutout; intent: SceneIntent; userNote: string }) => void;
 }
 
-/** Faint digital lined paper (backdrop only; never part of the stroke layer). */
-function paintPaper(ctx: CanvasRenderingContext2D, w: number, h: number) {
-  ctx.fillStyle = '#fbf8f0';
+/** Paints either a calm dark-obsidian dot/ruled sheet or classic warm paper. */
+function paintNotebookBackdrop(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  paperStyle: 'paper' | 'dark',
+) {
+  if (paperStyle === 'dark') {
+    ctx.fillStyle = '#0e1118';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.1)';
+    ctx.lineWidth = 1;
+    for (let y = 44; y < h; y += 36) {
+      ctx.beginPath();
+      ctx.moveTo(0, y + 0.5);
+      ctx.lineTo(w, y + 0.5);
+      ctx.stroke();
+    }
+    return;
+  }
+
+  ctx.fillStyle = '#faf7f0';
   ctx.fillRect(0, 0, w, h);
-  ctx.strokeStyle = 'rgba(56, 189, 248, 0.32)';
+  ctx.strokeStyle = 'rgba(59, 130, 246, 0.22)';
   ctx.lineWidth = 1;
-  for (let y = 36; y < h; y += 24) {
+  for (let y = 44; y < h; y += 36) {
     ctx.beginPath();
     ctx.moveTo(0, y + 0.5);
     ctx.lineTo(w, y + 0.5);
     ctx.stroke();
   }
-  ctx.strokeStyle = 'rgba(244, 63, 94, 0.35)';
+  ctx.strokeStyle = 'rgba(244, 63, 94, 0.28)';
   ctx.beginPath();
-  ctx.moveTo(42.5, 0);
-  ctx.lineTo(42.5, h);
+  ctx.moveTo(52.5, 0);
+  ctx.lineTo(52.5, h);
   ctx.stroke();
 }
 
-/** Smooth stroke via quadratic midpoint curves. */
 function paintStroke(ctx: CanvasRenderingContext2D, st: Stroke) {
   const pts = st.points;
   if (pts.length === 0) return;
@@ -44,7 +71,7 @@ function paintStroke(ctx: CanvasRenderingContext2D, st: Stroke) {
   ctx.globalCompositeOperation = st.erase ? 'destination-out' : 'source-over';
   ctx.strokeStyle = st.erase ? 'rgba(0,0,0,1)' : st.color;
   ctx.fillStyle = ctx.strokeStyle;
-  ctx.lineWidth = st.erase ? st.size * 3 : st.size;
+  ctx.lineWidth = st.erase ? st.size * 3.8 : st.size;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   if (pts.length === 1) {
@@ -75,87 +102,106 @@ function rgbaToPng(rgba: Uint8ClampedArray, w: number, h: number): string {
   return c.toDataURL('image/png');
 }
 
-export function SketchPad({ mode, onCancel, onConfirm }: Props) {
+export function SketchPad({ mode = 'page', onCancel, onConfirm }: Props) {
   const viewRef = useRef<HTMLCanvasElement>(null);
-  const strokeLayer = useRef<HTMLCanvasElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const strokeLayerRef = useRef<HTMLCanvasElement | null>(null);
   const strokesRef = useRef<Stroke[]>([]);
   const liveRef = useRef<Stroke | null>(null);
-  const pen: (typeof PENS)[number]['id'] = 'black';
-  const eraser = false;
-  const size: keyof typeof SIZES = 'medium';
+
+  const [padHeight, setPadHeight] = useState(NOTEBOOK_INITIAL_HEIGHT);
+  const [paperStyle, setPaperStyle] = useState<'paper' | 'dark'>('paper');
+  const [penId, setPenId] = useState<(typeof PENS)[number]['id']>('blue');
+  const [tool, setTool] = useState<'draw' | 'erase' | 'scroll'>('draw');
+  const [size, setSize] = useState<keyof typeof SIZES>('fine');
   const [strokeCount, setStrokeCount] = useState(0);
   const [inkPixels, setInkPixels] = useState(0);
-  const intent: SceneIntent = mode === 'companion' ? 'character' : 'study_note';
   const [userNote, setUserNote] = useState('');
 
-  if (!strokeLayer.current && typeof document !== 'undefined') {
-    const c = document.createElement('canvas');
-    c.width = PAD_W;
-    c.height = PAD_H;
-    strokeLayer.current = c;
-  }
+  const ensureStrokeLayer = useCallback((height: number) => {
+    if (typeof document === 'undefined') return null;
+    if (!strokeLayerRef.current) {
+      const c = document.createElement('canvas');
+      c.width = NOTEBOOK_WIDTH;
+      c.height = height;
+      strokeLayerRef.current = c;
+    } else if (strokeLayerRef.current.height !== height) {
+      strokeLayerRef.current.width = NOTEBOOK_WIDTH;
+      strokeLayerRef.current.height = height;
+    }
+    return strokeLayerRef.current;
+  }, []);
 
   const composite = useCallback(() => {
     const view = viewRef.current;
-    const layer = strokeLayer.current;
+    const layer = strokeLayerRef.current;
     if (!view || !layer) return;
     const ctx = view.getContext('2d')!;
-    paintPaper(ctx, PAD_W, PAD_H);
+    paintNotebookBackdrop(ctx, NOTEBOOK_WIDTH, padHeight, paperStyle);
     ctx.drawImage(layer, 0, 0);
-  }, []);
+  }, [padHeight, paperStyle]);
 
   const repaintLayer = useCallback(() => {
-    const layer = strokeLayer.current;
+    const layer = ensureStrokeLayer(padHeight);
     if (!layer) return;
     const lctx = layer.getContext('2d', { willReadFrequently: true })!;
-    lctx.clearRect(0, 0, PAD_W, PAD_H);
+    lctx.clearRect(0, 0, NOTEBOOK_WIDTH, padHeight);
     for (const st of strokesRef.current) paintStroke(lctx, st);
     if (liveRef.current) paintStroke(lctx, liveRef.current);
     composite();
-  }, [composite]);
+  }, [composite, ensureStrokeLayer, padHeight]);
 
   const refreshInk = useCallback(() => {
-    const layer = strokeLayer.current;
+    const layer = strokeLayerRef.current;
     if (!layer) return;
-    const data = layer.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, PAD_W, PAD_H).data;
+    const data = layer.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, NOTEBOOK_WIDTH, padHeight).data;
     setInkPixels(countInkPixels(data));
-  }, []);
+  }, [padHeight]);
 
   useEffect(() => {
-    composite();
-  }, [composite]);
+    repaintLayer();
+  }, [repaintLayer]);
+
+  const activeColor = () => {
+    const entry = PENS.find((p) => p.id === penId) ?? PENS[0];
+    return paperStyle === 'dark' ? entry.color : entry.paperColor;
+  };
 
   const toPad = (e: PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     return {
-      x: ((e.clientX - rect.left) / rect.width) * PAD_W,
-      y: ((e.clientY - rect.top) / rect.height) * PAD_H,
+      x: ((e.clientX - rect.left) / rect.width) * NOTEBOOK_WIDTH,
+      y: ((e.clientY - rect.top) / rect.height) * padHeight,
     };
   };
 
   const onDown = (e: PointerEvent<HTMLCanvasElement>) => {
+    if (tool === 'scroll') return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
-    const color = PENS.find((p) => p.id === pen)!.color;
-    liveRef.current = { points: [toPad(e)], color, size: SIZES[size], erase: eraser };
+    liveRef.current = {
+      points: [toPad(e)],
+      color: activeColor(),
+      size: SIZES[size],
+      erase: tool === 'erase',
+    };
     repaintLayer();
   };
 
   const onMove = (e: PointerEvent<HTMLCanvasElement>) => {
     const live = liveRef.current;
-    if (!live) return;
+    if (!live || tool === 'scroll') return;
     e.preventDefault();
-    // Coalesced events keep fast finger/stylus strokes dense on mobile
     const native = e.nativeEvent as globalThis.PointerEvent;
     const evts = typeof native.getCoalescedEvents === 'function' ? native.getCoalescedEvents() : [];
     const rect = e.currentTarget.getBoundingClientRect();
     const pts = (evts.length ? evts : [native]).map((ev) => ({
-      x: ((ev.clientX - rect.left) / rect.width) * PAD_W,
-      y: ((ev.clientY - rect.top) / rect.height) * PAD_H,
+      x: ((ev.clientX - rect.left) / rect.width) * NOTEBOOK_WIDTH,
+      y: ((ev.clientY - rect.top) / rect.height) * padHeight,
     }));
     for (const p of pts) {
       const prev = live.points[live.points.length - 1];
-      if (Math.hypot(p.x - prev.x, p.y - prev.y) >= 1.2) live.points.push(p);
+      if (Math.hypot(p.x - prev.x, p.y - prev.y) >= 1.1) live.points.push(p);
     }
     repaintLayer();
   };
@@ -170,6 +216,16 @@ export function SketchPad({ mode, onCancel, onConfirm }: Props) {
     refreshInk();
   };
 
+  const expandPage = () => {
+    const next = growNotebookHeight(padHeight);
+    if (next === padHeight) return;
+    setPadHeight(next);
+    window.requestAnimationFrame(() => {
+      const sc = scrollRef.current;
+      if (sc) sc.scrollTo({ top: sc.scrollHeight, behavior: 'smooth' });
+    });
+  };
+
   const undo = () => {
     strokesRef.current = strokesRef.current.slice(0, -1);
     setStrokeCount(strokesRef.current.length);
@@ -180,89 +236,164 @@ export function SketchPad({ mode, onCancel, onConfirm }: Props) {
   const clear = () => {
     strokesRef.current = [];
     setStrokeCount(0);
+    setInkPixels(0);
     repaintLayer();
-    refreshInk();
   };
 
   const confirm = () => {
-    const layer = strokeLayer.current;
+    const layer = strokeLayerRef.current;
     if (!layer) return;
     primeAudioContext();
-    const data = layer.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, PAD_W, PAD_H).data;
-    const result = buildStrokeCutout(data, PAD_W, PAD_H, strokesRef.current, {
+
+    // Tight-crop around actual ink so even long handwritten notes stay razor sharp for Gemini Vision!
+    const bounds = computeStrokeCropBounds(strokesRef.current, NOTEBOOK_WIDTH, padHeight, 44) ?? {
+      x: 0,
+      y: 0,
+      w: NOTEBOOK_WIDTH,
+      h: Math.min(padHeight, 640),
+    };
+    const fit = fitWithinMaxEdge(bounds.w, bounds.h, 1024);
+
+    // Cropped transparent stroke layer
+    const croppedStroke = document.createElement('canvas');
+    croppedStroke.width = fit.w;
+    croppedStroke.height = fit.h;
+    const csCtx = croppedStroke.getContext('2d', { willReadFrequently: true })!;
+    csCtx.drawImage(layer, bounds.x, bounds.y, bounds.w, bounds.h, 0, 0, fit.w, fit.h);
+    const data = csCtx.getImageData(0, 0, fit.w, fit.h).data;
+
+    const result = buildStrokeCutout(data, fit.w, fit.h, strokesRef.current, {
       png: rgbaToPng,
       compositeJpeg: () => {
-        const c = document.createElement('canvas');
-        c.width = PAD_W; // 480 <= 1024px upload cap
-        c.height = PAD_H;
-        const ctx = c.getContext('2d')!;
-        paintPaper(ctx, PAD_W, PAD_H);
-        ctx.drawImage(layer, 0, 0);
-        return c.toDataURL('image/jpeg', 0.86);
+        const out = document.createElement('canvas');
+        out.width = fit.w;
+        out.height = fit.h;
+        const octx = out.getContext('2d')!;
+        paintNotebookBackdrop(octx, fit.w, fit.h, paperStyle);
+        octx.drawImage(croppedStroke, 0, 0);
+        return out.toDataURL('image/jpeg', 0.88);
       },
     });
     if (!result) return;
-    onConfirm({ rawCropDataUrl: result.rawCropDataUrl, cutout: result.cutout, intent, userNote: userNote.trim() });
+
+    onConfirm({
+      rawCropDataUrl: result.rawCropDataUrl,
+      cutout: result.cutout,
+      intent: mode === 'companion' ? 'character' : 'study_note',
+      userNote: userNote.trim(),
+    });
   };
 
   const ready = inkPixels >= MIN_INK_PIXELS;
+  const canGrow = padHeight < NOTEBOOK_MAX_HEIGHT;
 
   return (
-    <section className="panel">
-      <div className="row between">
-        <h3>{mode === 'companion' ? 'Draw your friend' : 'Draw'}</h3>
-        <button className="btn ghost small" onClick={onCancel}>
-          Back
+    <div className="pad-fullscreen">
+      {/* Slim Top Bar */}
+      <header className="pad-header">
+        <button type="button" className="mini-btn" onClick={onCancel}>
+          Cancel
         </button>
-      </div>
+        <span className="pad-title">Notebook Canvas</span>
+        <div className="row gap-6">
+          <button
+            type="button"
+            className="mini-btn"
+            onClick={() => setPaperStyle((s) => (s === 'paper' ? 'dark' : 'paper'))}
+            title="Switch light paper / dark board"
+          >
+            {paperStyle === 'paper' ? 'Dark' : 'Paper'}
+          </button>
+          <button type="button" className="btn primary pad-send-btn" disabled={!ready} onClick={confirm}>
+            Send
+          </button>
+        </div>
+      </header>
 
-      <div className="sketch-toolbar" role="toolbar" aria-label="Drawing tools">
-        <button type="button" className="tool-btn" onClick={undo} disabled={strokeCount === 0}>
-          ↶ Undo
+      {/* Compact Floating Toolbar */}
+      <div className="pad-toolbar" role="toolbar" aria-label="Notebook tools">
+        {PENS.map((p) => {
+          const col = paperStyle === 'dark' ? p.color : p.paperColor;
+          const active = tool === 'draw' && penId === p.id;
+          return (
+            <button
+              key={p.id}
+              type="button"
+              className={`pad-swatch-btn ${active ? 'active' : ''}`}
+              aria-label={p.label}
+              onClick={() => {
+                setPenId(p.id);
+                setTool('draw');
+              }}
+            >
+              <span className="swatch" style={{ background: col }} />
+            </button>
+          );
+        })}
+
+        <button
+          type="button"
+          className={`mini-btn ${tool === 'erase' ? 'active-chip' : ''}`}
+          onClick={() => setTool((t) => (t === 'erase' ? 'draw' : 'erase'))}
+        >
+          Eraser
         </button>
-        <button type="button" className="tool-btn" onClick={clear} disabled={strokeCount === 0}>
+        <button
+          type="button"
+          className={`mini-btn ${tool === 'scroll' ? 'active-chip' : ''}`}
+          onClick={() => setTool((t) => (t === 'scroll' ? 'draw' : 'scroll'))}
+          title="Switch to Scroll mode to pan long pages"
+        >
+          {tool === 'scroll' ? 'Scrolling' : 'Pan'}
+        </button>
+        <button
+          type="button"
+          className="mini-btn"
+          onClick={() => setSize((s) => (s === 'fine' ? 'bold' : 'fine'))}
+        >
+          {size === 'fine' ? 'Fine' : 'Bold'}
+        </button>
+        <button type="button" className="mini-btn" onClick={undo} disabled={strokeCount === 0}>
+          Undo
+        </button>
+        <button type="button" className="mini-btn" onClick={clear} disabled={strokeCount === 0}>
           Clear
         </button>
       </div>
 
-      <canvas
-        ref={viewRef}
-        className="sketch-pad"
-        width={PAD_W}
-        height={PAD_H}
-        onPointerDown={onDown}
-        onPointerMove={onMove}
-        onPointerUp={onUp}
-        onPointerCancel={onUp}
-        aria-label="Scribble pad"
-      />
-      <small className="muted">
-        {ready ? 'Looks good. Add a note or send it.' : 'Draw anything with your finger.'}
-      </small>
+      {/* Expandable Full-Height Scrollable Page */}
+      <div ref={scrollRef} className="pad-scroll-area">
+        <canvas
+          ref={viewRef}
+          className={`pad-canvas ${tool === 'scroll' ? 'panning' : ''}`}
+          width={NOTEBOOK_WIDTH}
+          height={padHeight}
+          style={{ touchAction: tool === 'scroll' ? 'pan-y' : 'none' }}
+          onPointerDown={onDown}
+          onPointerMove={onMove}
+          onPointerUp={onUp}
+          onPointerCancel={onUp}
+          aria-label="Expandable notebook drawing canvas"
+        />
+        {canGrow && (
+          <div className="pad-grow-row">
+            <button type="button" className="pad-grow-btn" onClick={expandPage}>
+              + Add More Writing Space
+            </button>
+          </div>
+        )}
+      </div>
 
-      {mode === 'page' && (
-        <>
-          <input
-            className="text-input"
-            placeholder="Say what you want (optional)"
-            value={userNote}
-            onChange={(e) => setUserNote(e.target.value)}
-          />
-        </>
-      )}
-
-      {mode === 'companion' && (
+      {/* Clean Single-Line Optional Caption Bar */}
+      <div className="pad-footer">
         <input
-          className="text-input"
-          placeholder="Name your friend (default: Sky)"
+          type="text"
+          className="composer-text grow"
+          placeholder="Optional note or instruction (leave blank to just read/animate what you wrote)"
           value={userNote}
           onChange={(e) => setUserNote(e.target.value)}
         />
-      )}
-
-      <button className="btn primary" disabled={!ready} onClick={confirm}>
-        {mode === 'companion' ? 'Wake up' : 'Send'}
-      </button>
-    </section>
+      </div>
+    </div>
   );
 }

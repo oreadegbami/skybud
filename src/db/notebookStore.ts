@@ -10,6 +10,7 @@ class SkyMateDB extends Dexie {
   notebooks!: Table<NotebookThread, string>;
   messages!: Table<NotebookMessage, string>;
   settings!: Table<StoredSettings, string>;
+  customPersonas!: Table<PersonaProfile, string>;
 
   constructor() {
     super('SkyMateNotebookDB');
@@ -25,6 +26,15 @@ class SkyMateDB extends Dexie {
       notebooks: 'id, updatedAt, createdAt',
       messages: 'id, notebookId, createdAt',
       settings: 'key',
+    });
+    this.version(3).stores({
+      companions: 'id, createdAt',
+      pages: 'id, intent, createdAt',
+      memories: '++id, pageId, createdAt',
+      notebooks: 'id, updatedAt, createdAt',
+      messages: 'id, notebookId, createdAt',
+      settings: 'key',
+      customPersonas: 'id, createdAt',
     });
   }
 }
@@ -68,7 +78,7 @@ export async function addMemory(pageId: string, summary: string, mood = 'general
   await db.memories.add({ pageId, summary: summary.trim().slice(0, 240), mood, createdAt: Date.now() });
 }
 
-// --- v0.3 Notebook Threads & Settings ---
+// --- v0.3/v0.4 Notebook Threads, Settings & Custom Persona Roster ---
 export async function listNotebooks(): Promise<NotebookThread[]> {
   return db.notebooks.orderBy('updatedAt').reverse().toArray();
 }
@@ -101,4 +111,25 @@ export async function saveSettings(
   customPersona?: PersonaProfile,
 ): Promise<void> {
   await db.settings.put({ key: 'active_persona', personaId, customPersona, voiceEnabled });
+}
+
+export async function listCustomPersonas(): Promise<PersonaProfile[]> {
+  const list = await db.customPersonas.orderBy('createdAt').reverse().toArray();
+  if (list.length > 0) return list;
+  // Seamless migration from v0.3 single customPersona slot
+  const legacy = (await db.settings.get('active_persona'))?.customPersona;
+  if (legacy) {
+    const migrated: PersonaProfile = { ...legacy, isCustom: true, createdAt: legacy.createdAt ?? Date.now() };
+    await db.customPersonas.put(migrated);
+    return [migrated];
+  }
+  return [];
+}
+
+export async function saveCustomPersona(persona: PersonaProfile): Promise<void> {
+  await db.customPersonas.put({ ...persona, isCustom: true, createdAt: persona.createdAt ?? Date.now() });
+}
+
+export async function deleteCustomPersona(id: string): Promise<void> {
+  await db.customPersonas.delete(id);
 }

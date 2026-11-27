@@ -1,14 +1,15 @@
 {
   "enabled": true,
-  "name": "Run Core & Simulation PBT Tests",
-  "description": "Automatically runs Vitest + fast-check Property-Based Tests whenever core schema, CV extractor, or MNA circuit solver files change.",
+  "name": "Run Core, Stage & Simulation Tests",
+  "description": "Automatically runs Vitest + fast-check Property-Based Tests whenever core schema, vision, stage motion, or MNA circuit solver files change.",
   "version": "1",
   "when": {
     "type": "fileEdited",
     "patterns": [
       "src/core/**/*.ts",
       "src/vision/**/*.ts",
-      "src/sim/**/*.ts"
+      "src/sim/**/*.ts",
+      "src/stage/**/*.ts"
     ]
   },
   "then": {

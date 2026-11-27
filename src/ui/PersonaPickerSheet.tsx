@@ -3,59 +3,133 @@ import {
   BUILTIN_PERSONAS,
   createCustomPersona,
   GEMINI_VOICES,
+  inferPersonaDefaults,
   type GeminiVoiceName,
   type PersonaId,
   type PersonaProfile,
 } from '../core/personas';
+import { primeAudioContext, speakCompanion } from '../ai/client';
 
 interface Props {
   activePersonaId: PersonaId;
-  customPersona?: PersonaProfile;
+  customPersonas: PersonaProfile[];
   voiceEnabled: boolean;
+  online: boolean;
   onClose: () => void;
   onSelect: (persona: PersonaProfile, voiceEnabled: boolean) => void;
+  onDeleteCustom: (id: string) => void;
 }
 
-/**
- * Open-ended Persona & Voice Picker:
- * - Type ANY character name or role at the top (infinite open cast, not just preset sidekicks)
- * - Quick chips for instant testing (Sky, Gojo, Queen Charlotte, Thor, Thanos, John Wick, Haaland)
- * - Toggle companion voice on/off cleanly
- */
 export function PersonaPickerSheet({
   activePersonaId,
-  customPersona,
+  customPersonas,
   voiceEnabled: initialVoice,
+  online,
   onClose,
   onSelect,
+  onDeleteCustom,
 }: Props) {
-  const [nameInput, setNameInput] = useState(customPersona?.name || '');
-  const [vibeInput, setVibeInput] = useState(customPersona?.speakingStyle || '');
-  const [voiceName, setVoiceName] = useState<GeminiVoiceName>(
-    (customPersona?.voiceName as GeminiVoiceName) || 'Fenrir',
-  );
+  const [nameInput, setNameInput] = useState('');
+  const [vibeInput, setVibeInput] = useState('');
+  const [manualVoice, setManualVoice] = useState<GeminiVoiceName | 'auto'>('auto');
   const [voiceEnabled, setVoiceEnabled] = useState(initialVoice);
 
-  const applyCustom = () => {
+  const inferred = inferPersonaDefaults(nameInput || 'Mate', vibeInput);
+  const effectiveVoice: GeminiVoiceName = manualVoice === 'auto' ? inferred.voiceName : manualVoice;
+
+  const previewVoice = (text: string, voice: string) => {
+    primeAudioContext();
+    speakCompanion(text, online, voice);
+  };
+
+  const castCustom = () => {
     if (!nameInput.trim()) return;
-    const p = createCustomPersona(nameInput, vibeInput, voiceName);
+    const p = createCustomPersona(nameInput, vibeInput, effectiveVoice);
     onSelect(p, voiceEnabled);
+    setNameInput('');
+    setVibeInput('');
+    setManualVoice('auto');
     onClose();
   };
 
   return (
     <div className="sheet-backdrop" onClick={onClose}>
       <div className="sheet-card wide" onClick={(e) => e.stopPropagation()}>
-        <div className="row between mb-8">
-          <h3>Companion &amp; Voice</h3>
+        <div className="row between mb-10">
+          <strong className="sheet-title">Cast Companion &amp; Voice</strong>
           <button type="button" className="mini-btn" onClick={onClose}>
             Done
           </button>
         </div>
 
-        <label className="voice-toggle-row mb-10">
+        {/* Open-ended character creator right at the top */}
+        <div className="custom-persona-box">
+          <div className="row between mb-6">
+            <strong className="small">Cast Anyone or Any Role</strong>
+            <span className="xsmall muted">
+              Voice: <b>{effectiveVoice}</b> {manualVoice === 'auto' ? '(auto)' : ''}
+            </span>
+          </div>
+
+          <input
+            type="text"
+            className="composer-text full"
+            placeholder="Type anyone — Tony Stark, Kakashi, Ruthless Staff Eng, Rick…"
+            value={nameInput}
+            onChange={(e) => setNameInput(e.target.value)}
+          />
+
+          <input
+            type="text"
+            className="composer-text full mt-6"
+            placeholder="Optional vibe (e.g. blunt, sarcastic, calm mentor, dramatic)"
+            value={vibeInput}
+            onChange={(e) => setVibeInput(e.target.value)}
+          />
+
+          <div className="row gap-6 mt-8">
+            <select
+              className="voice-select grow"
+              value={manualVoice}
+              onChange={(e) => setManualVoice(e.target.value as GeminiVoiceName | 'auto')}
+              aria-label="Voice selection"
+            >
+              <option value="auto">Auto Voice ({inferred.voiceName})</option>
+              {GEMINI_VOICES.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.label}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="mini-btn preview-btn"
+              onClick={() =>
+                previewVoice(
+                  `${nameInput.trim() || 'Hey'} here. Ready when you are.`,
+                  effectiveVoice,
+                )
+              }
+              title="Preview voice"
+            >
+              ▶ Test
+            </button>
+            <button
+              type="button"
+              className="btn primary small"
+              disabled={!nameInput.trim()}
+              onClick={castCustom}
+            >
+              Cast
+            </button>
+          </div>
+        </div>
+
+        {/* Voice on/off toggle */}
+        <label className="voice-toggle-row mt-10">
           <span>
-            <strong>Character Voice</strong> <small className="muted">({voiceEnabled ? 'On' : 'Muted'})</small>
+            <strong className="small">Speak Replies Aloud</strong>{' '}
+            <small className="muted">({voiceEnabled ? 'On' : 'Muted'})</small>
           </span>
           <input
             type="checkbox"
@@ -64,88 +138,117 @@ export function PersonaPickerSheet({
           />
         </label>
 
-        {/* Open-ended character creator */}
-        <div className="custom-persona-box">
-          <strong className="small">Cast Anyone or Any Archetype</strong>
-          <div className="stack gap-6">
-            <input
-              type="text"
-              className="composer-text grow"
-              placeholder="Name (e.g. Tony Stark, Kakashi, Ruthless Staff Eng)"
-              value={nameInput}
-              onChange={(e) => setNameInput(e.target.value)}
-            />
-            <select
-              className="voice-select"
-              value={voiceName}
-              onChange={(e) => setVoiceName(e.target.value as GeminiVoiceName)}
-              aria-label="Gemini Voice"
-            >
-              {GEMINI_VOICES.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="row gap-6 mt-6">
-            <input
-              type="text"
-              className="composer-text grow"
-              placeholder="Optional attitude / vibe (e.g. blunt, sarcastic, calm mentor)"
-              value={vibeInput}
-              onChange={(e) => setVibeInput(e.target.value)}
-            />
-            <button
-              type="button"
-              className="btn primary small"
-              disabled={!nameInput.trim()}
-              onClick={applyCustom}
-            >
-              Use
-            </button>
-          </div>
-        </div>
+        {/* Saved Custom Roster */}
+        {customPersonas.length > 0 && (
+          <>
+            <div className="section-kicker mt-10 mb-6">Your Saved Cast ({customPersonas.length})</div>
+            <div className="persona-grid">
+              {customPersonas.map((p) => {
+                const active = activePersonaId === p.id;
+                return (
+                  <div
+                    key={p.id}
+                    className={`persona-card ${active ? 'active' : ''}`}
+                    style={active ? { borderColor: p.accentColor } : undefined}
+                    onClick={() => {
+                      onSelect(p, voiceEnabled);
+                      onClose();
+                    }}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSelect(p, voiceEnabled);
+                        onClose();
+                      }
+                    }}
+                  >
+                    <div className="row between gap-6">
+                      <span className="row gap-6 min-w-0">
+                        <span className="p-dot" style={{ background: p.accentColor }} />
+                        <strong className="truncate">{p.name}</strong>
+                      </span>
+                      <span className="row gap-4">
+                        <button
+                          type="button"
+                          className="card-mini-act"
+                          title={`Preview ${p.voiceName}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            previewVoice(p.greeting, p.voiceName);
+                          }}
+                        >
+                          ▶
+                        </button>
+                        <button
+                          type="button"
+                          className="card-mini-act del"
+                          title={`Remove ${p.name}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeleteCustom(p.id);
+                          }}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    </div>
+                    <small className="muted truncate">
+                      {p.roleLabel} · {p.voiceName}
+                    </small>
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
 
-        <div className="small muted mt-10 mb-6">Quick Cast</div>
+        {/* Starter Presets */}
+        <div className="section-kicker mt-10 mb-6">Starter Presets</div>
         <div className="persona-grid">
-          {customPersona && (
-            <button
-              type="button"
-              className={`persona-card ${activePersonaId === 'custom' ? 'active' : ''}`}
-              style={{ borderColor: activePersonaId === 'custom' ? customPersona.accentColor : undefined }}
-              onClick={() => {
-                onSelect(customPersona, voiceEnabled);
-                onClose();
-              }}
-            >
-              <div className="row between">
-                <strong>{customPersona.name}</strong>
-                <span className="voice-tag">{customPersona.voiceName}</span>
-              </div>
-              <small className="muted">{customPersona.roleLabel}</small>
-            </button>
-          )}
-
           {BUILTIN_PERSONAS.map((p) => {
             const active = activePersonaId === p.id;
             return (
-              <button
+              <div
                 key={p.id}
-                type="button"
                 className={`persona-card ${active ? 'active' : ''}`}
-                style={{ borderColor: active ? p.accentColor : undefined }}
+                style={active ? { borderColor: p.accentColor } : undefined}
                 onClick={() => {
                   onSelect(p, voiceEnabled);
                   onClose();
                 }}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSelect(p, voiceEnabled);
+                    onClose();
+                  }
+                }}
               >
-                <div className="row between">
-                  <strong>{p.name}</strong>
-                  <span className="voice-tag">{p.voiceName}</span>
+                <div className="row between gap-6">
+                  <span className="row gap-6 min-w-0">
+                    <span className="p-dot" style={{ background: p.accentColor }} />
+                    <strong className="truncate">{p.name}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    className="card-mini-act"
+                    title={`Preview ${p.voiceName}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      previewVoice(p.greeting, p.voiceName);
+                    }}
+                  >
+                    ▶
+                  </button>
                 </div>
-                <small className="muted">{p.roleLabel}</small>
-              </button>
+                <small className="muted truncate">
+                  {p.roleLabel} · {p.voiceName}
+                </small>
+              </div>
             );
           })}
         </div>

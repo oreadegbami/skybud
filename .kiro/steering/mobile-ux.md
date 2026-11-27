@@ -1,6 +1,6 @@
-# SkyMate Mobile-First UX Steering
+# SkyMate Mobile-First UX Steering (v0.4)
 
-- **Phone-First Ergonomics:** Primary interactions (Snap Page, Crop, Clean Lines slider, Pedals, Push-to-Talk, Record Clip) must stay within comfortable thumb reach with `>= 44px` tap targets.
-- **Synchronous Audio Priming:** Always unlock `AudioContext` synchronously inside click/tap handlers BEFORE any `await fetch('/api/...')` call so mobile Chrome and iOS Safari never block companion voice playback.
-- **60 FPS Mid-Range Android Budget:** Keep CV extraction under 250 ms per crop on mid-range ARM CPUs (use O(N) separable box blur, never giant OpenCV WASM bundles).
-- **Zero-Friction Samples:** Keep 4 instant Sample Notebook fixtures accessible from the Home screen so judges on laptops can verify every loop in one tap without grabbing a pen.
+- **Gemini / Hark 50/50 Split Ergonomics:** Clean borderless dark obsidian (`#0b0d12`) shell with a draggable horizontal split divider (28%–68%) between the live top visual stage and bottom multi-turn chat stream.
+- **Full-Screen Expandable Notebook:** `SketchPad.tsx` opens at `100dvh` with vertical page expansion (+ Add More Writing Space up to 3200px) and explicit Draw vs. Pan mode so single-finger drawing never fights scrolling.
+- **WebView-Resilient Media Capture:** Never hide `<input type="file">` with `display: none`; use a label-wrapped transparent overlay plus `getUserMedia` camera capture with graceful in-app browser hints.
+- **Synchronous Audio Priming:** Always unlock `AudioContext` synchronously inside click/tap handlers BEFORE any `await fetch('/api/...')` call so mobile Chrome and iOS Safari play character voices reliably.
