@@ -280,11 +280,6 @@ export function App() {
     const h = Math.round(m / 60);
     return h < 24 ? `${h}h ago` : `${Math.round(h / 24)}d ago`;
   };
-  const quick = [
-    { icon: '∑', label: 'Solve math', sub: 'Step-by-step board', prompt: 'solve 2x + 4 = 8' },
-    { icon: '✦', label: 'Animate a story', sub: 'Scenes that move', prompt: 'animate a short story about a traveler crossing a rainy city toward a glowing spark' },
-    { icon: '⚡', label: 'Circuit lab', sub: 'Live RLC sim', prompt: 'show an RLC circuit with 12V and 3 ohm resistor' },
-  ];
 
   const personaChip = (
     <button type="button" className="persona-pill" onClick={() => setPersonaOpen(true)} title="Switch companion & voice">
@@ -300,7 +295,7 @@ export function App() {
         <main className="page">
           <header className="page-hd">
             <div>
-              <div className="eyebrow">SkyMate</div>
+              <div className="eyebrow">☁ SkyMate</div>
               <h1 className="page-title">{greet}</h1>
             </div>
             {personaChip}
@@ -314,26 +309,22 @@ export function App() {
             </div>
           </section>
 
-          <button type="button" className="ask-bar" onClick={() => setTab('chat')}>
-            <span className="muted">Ask {persona.name} anything…</span>
-            <span className="ask-plus" onClick={(e) => { e.stopPropagation(); setCaptureOpen(true); }}>＋</span>
-          </button>
-
-          <div className="section-label">Start something</div>
-          <div className="panel-grid">
-            {quick.map((q) => (
-              <button key={q.label} type="button" className="panel-tile" onClick={() => void submitTurn(q.prompt)}>
-                <span className="tile-icon">{q.icon}</span>
-                <strong>{q.label}</strong>
-                <span className="muted xsmall">{q.sub}</span>
-              </button>
-            ))}
-            <button type="button" className="panel-tile" onClick={() => setCaptureOpen(true)}>
-              <span className="tile-icon">✎</span>
-              <strong>Snap or draw</strong>
-              <span className="muted xsmall">Bring a page to life</span>
-            </button>
-          </div>
+          <form
+            className="ask-bar"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submitTurn(input);
+            }}
+          >
+            <button type="button" className="ask-plus" aria-label="Camera, upload, or draw" onClick={() => setCaptureOpen(true)}>＋</button>
+            <input
+              className="ask-input"
+              placeholder={`Ask ${persona.name} anything…`}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+            />
+            <button type="submit" className="send-btn" aria-label="Send" disabled={!input.trim() || sending}>↑</button>
+          </form>
 
           <div className="row between section-label">
             <span>Recent</span>
@@ -414,13 +405,6 @@ export function App() {
                 <div className="empty-state">
                   <span className="avatar lg" style={{ background: persona.accentColor }}>{persona.name.slice(0, 1)}</span>
                   <p className="empty-greeting">{persona.greeting}</p>
-                  <div className="starter-chips">
-                    {quick.map((q) => (
-                      <button key={q.label} type="button" className="starter-chip" onClick={() => void submitTurn(q.prompt)}>
-                        {q.label}
-                      </button>
-                    ))}
-                  </div>
                 </div>
               ) : (
                 <div className="msg-stream">

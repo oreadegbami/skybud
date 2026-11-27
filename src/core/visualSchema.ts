@@ -109,7 +109,7 @@ export const VisualStagePayloadSchema = z.object({
 export type VisualStagePayload = z.infer<typeof VisualStagePayloadSchema>;
 
 export const ChatTurnResponseSchema = z.object({
-  reply: z.string().min(1).max(1200),
+  reply: z.string().min(1).max(2400),
   feeling: z.string().min(1).max(80).default('locked in'),
   mood: CompanionMoodSchema.default('confident'),
   visual: VisualStagePayloadSchema.nullable().optional(),

@@ -80,12 +80,12 @@ export function SketchPad({ mode, onCancel, onConfirm }: Props) {
   const strokeLayer = useRef<HTMLCanvasElement | null>(null);
   const strokesRef = useRef<Stroke[]>([]);
   const liveRef = useRef<Stroke | null>(null);
-  const [pen, setPen] = useState<(typeof PENS)[number]['id']>('biro');
-  const [eraser, setEraser] = useState(false);
-  const [size, setSize] = useState<keyof typeof SIZES>('thin');
+  const pen: (typeof PENS)[number]['id'] = 'black';
+  const eraser = false;
+  const size: keyof typeof SIZES = 'medium';
   const [strokeCount, setStrokeCount] = useState(0);
   const [inkPixels, setInkPixels] = useState(0);
-  const [intent, setIntent] = useState<SceneIntent>(mode === 'companion' ? 'character' : 'study_note');
+  const intent: SceneIntent = mode === 'companion' ? 'character' : 'study_note';
   const [userNote, setUserNote] = useState('');
 
   if (!strokeLayer.current && typeof document !== 'undefined') {
@@ -210,46 +210,15 @@ export function SketchPad({ mode, onCancel, onConfirm }: Props) {
   return (
     <section className="panel">
       <div className="row between">
-        <h2>{mode === 'companion' ? 'Draw Your Friend' : 'Draw a Page'}</h2>
+        <h3>{mode === 'companion' ? 'Draw your friend' : 'Draw'}</h3>
         <button className="btn ghost small" onClick={onCancel}>
           Back
         </button>
       </div>
 
       <div className="sketch-toolbar" role="toolbar" aria-label="Drawing tools">
-        {PENS.map((p) => (
-          <button
-            key={p.id}
-            type="button"
-            className={`tool-btn ${!eraser && pen === p.id ? 'active' : ''}`}
-            onClick={() => {
-              setPen(p.id);
-              setEraser(false);
-            }}
-            aria-pressed={!eraser && pen === p.id}
-          >
-            <span className="swatch" style={{ background: p.color }} />
-            {p.label}
-          </button>
-        ))}
-        <button
-          type="button"
-          className={`tool-btn ${eraser ? 'active' : ''}`}
-          onClick={() => setEraser((v) => !v)}
-          aria-pressed={eraser}
-        >
-          Eraser
-        </button>
-        <button
-          type="button"
-          className="tool-btn"
-          onClick={() => setSize((s) => (s === 'thin' ? 'medium' : 'thin'))}
-          aria-label="Stroke size"
-        >
-          {size === 'thin' ? 'Thin' : 'Medium'}
-        </button>
         <button type="button" className="tool-btn" onClick={undo} disabled={strokeCount === 0}>
-          Undo
+          ↶ Undo
         </button>
         <button type="button" className="tool-btn" onClick={clear} disabled={strokeCount === 0}>
           Clear
@@ -268,35 +237,14 @@ export function SketchPad({ mode, onCancel, onConfirm }: Props) {
         aria-label="Scribble pad"
       />
       <small className="muted">
-        {ready ? `${inkPixels} ink px · ready` : 'Draw with your finger, mouse, or stylus. Paper is optional!'}
+        {ready ? 'Looks good. Add a note or send it.' : 'Draw anything with your finger.'}
       </small>
 
       {mode === 'page' && (
         <>
-          <div className="intent-row">
-            {(
-              [
-                ['study_note', 'Study Note'],
-                ['circuit', 'Circuit Lab'],
-                ['toybox', 'Vehicle / Toy'],
-                ['journal_card', 'Journal / Heart'],
-              ] as const
-            ).map(([k, label]) => (
-              <button
-                key={k}
-                type="button"
-                className={`chip-btn ${intent === k ? 'active' : ''}`}
-                onClick={() => setIntent(k)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
           <input
             className="text-input"
-            placeholder={
-              intent === 'circuit' ? 'Optional note: e.g. Explain this RLC circuit' : 'Optional note: What did you draw or want explained?'
-            }
+            placeholder="Say what you want (optional)"
             value={userNote}
             onChange={(e) => setUserNote(e.target.value)}
           />
@@ -313,7 +261,7 @@ export function SketchPad({ mode, onCancel, onConfirm }: Props) {
       )}
 
       <button className="btn primary" disabled={!ready} onClick={confirm}>
-        {mode === 'companion' ? 'Wake Up My Friend!' : 'Bring Page to Life!'}
+        {mode === 'companion' ? 'Wake up' : 'Send'}
       </button>
     </section>
   );

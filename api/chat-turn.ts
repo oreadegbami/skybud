@@ -34,7 +34,7 @@ export async function POST(req: Request): Promise<Response> {
       companionName?: string;
     };
 
-    const msg = (body.message || '').trim().slice(0, 800);
+    const msg = (body.message || '').trim().slice(0, 1500);
     const hasImage = Boolean(body.imageDataUrl && body.imageDataUrl.length <= 1_500_000);
     if (!msg && !hasImage) {
       return Response.json({ error: 'Empty message and no image' }, { status: 400 });
@@ -76,7 +76,7 @@ ${VISUAL_STAGE_SCHEMA_GUIDE}
 
 Return ONLY strict JSON matching:
 {
-  "reply": "Your honest, in-character spoken response (2-4 sharp sentences).",
+  "reply": "The actual answer to the user's request, in character. Short for chat; full content (the whole story, all steps) when they asked for it.",
   "feeling": "2-4 words describing how you genuinely feel right now",
   "mood": "confident|curious|amused|skeptical|hype|calm|blunt|comfort",
   "visual": { ... } or null,
@@ -109,7 +109,7 @@ Return ONLY strict JSON matching:
         // Salvage valid reply even if visual had a minor schema glitch
         if (raw && typeof raw.reply === 'string' && raw.reply.trim()) {
           return Response.json({
-            reply: raw.reply.trim().slice(0, 1200),
+            reply: raw.reply.trim().slice(0, 2400),
             feeling: typeof raw.feeling === 'string' ? raw.feeling.slice(0, 80) : 'locked in',
             mood: 'confident',
             visual: null,

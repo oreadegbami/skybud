@@ -329,6 +329,7 @@ export async function sendNotebookTurn(params: {
     };
   }
 
+  for (let attempt = 0; attempt < 2; attempt++) {
   try {
     const res = await fetch('/api/chat-turn', {
       method: 'POST',
@@ -344,7 +345,7 @@ export async function sendNotebookTurn(params: {
         imageDataUrl: params.imageDataUrl,
         imageMode: params.imageMode,
       }),
-      signal: AbortSignal.timeout(params.imageDataUrl ? 28_000 : 18_000),
+      signal: AbortSignal.timeout(params.imageDataUrl ? 35_000 : 25_000),
     });
 
     if (!res.ok) throw new Error(`chat-turn ${res.status}`);
@@ -355,6 +356,7 @@ export async function sendNotebookTurn(params: {
     }
   } catch {
     /* clean offline fallback below */
+  }
   }
 
   return {
