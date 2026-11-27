@@ -1,0 +1,18 @@
+{
+  "enabled": true,
+  "name": "Run Core & Simulation PBT Tests",
+  "description": "Automatically runs Vitest + fast-check Property-Based Tests whenever core schema, CV extractor, or MNA circuit solver files change.",
+  "version": "1",
+  "when": {
+    "type": "fileEdited",
+    "patterns": [
+      "src/core/**/*.ts",
+      "src/vision/**/*.ts",
+      "src/sim/**/*.ts"
+    ]
+  },
+  "then": {
+    "type": "runCommand",
+    "command": "npm test"
+  }
+}

@@ -1,0 +1,8 @@
+node_modules
+dist
+.vercel
+.env
+.env.local
+.env.*.local
+*.log
+# IMPORTANT: NEVER gitignore .kiro/ — Kiroween requires .kiro/ committed in the repo!
