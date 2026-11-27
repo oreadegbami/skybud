@@ -23,7 +23,7 @@ export async function POST(req: Request): Promise<Response> {
     const { mimeType, data } = stripDataUrlPrefix(body.imageDataUrl);
     const memoryBlock = (body.memories || []).slice(0, 6).map((m, i) => `${i + 1}. ${m}`).join('\n');
 
-    const prompt = `You are ${body.companionName || 'Sky'}, an honest, bold, witty companion living inside the user's notebook.
+    const prompt = `You are ${body.companionName || 'Sky'}, a warm, smart hand-drawn companion living inside the user's paper notebook.
 Past notebook memories:
 ${memoryBlock || '(First page together!)'}
 
@@ -42,7 +42,7 @@ Return ONLY strict JSON matching LivingScene v1:
     { "op": "setMood", "theme": "default|warm_bloom|soft_rain|neon_lab", "particles": "hearts|sparks|rain|stars" },
     { "op": "walkTo", "x": 0.25, "y": 0.78, "durationMs": 800 },
     { "op": "pointAt", "targetId": "obj1", "label": "Short callout" },
-    { "op": "speak", "text": "Direct, honest, human reaction (max 2 sentences, no chatbot fluff).", "highlightTargetId": "obj1" }
+    { "op": "speak", "text": "Warm, direct, human-sounding explanation or reaction (max 2 sentences).", "highlightTargetId": "obj1" }
   ],
   "controls": [],
   "memorySummary": "One concise sentence summarizing what happened on this page for future recall."
@@ -50,28 +50,29 @@ Return ONLY strict JSON matching LivingScene v1:
 If intent is "circuit", include a pulseCircuit step and controls for voltage, resistance, capacitance.
 If intent is "toybox" with a vehicle, include a mountVehicle step targeting the vehicle object id.`;
 
-    const models = [MODELS.director, MODELS.directorFallback].filter((m, i, a) => m && a.indexOf(m) === i);
-    let lastErr = 'Director failed';
+    const res = await ai.models.generateContent({
+      model: MODELS.director,
+      contents: [
+        { role: 'user', parts: [{ text: prompt }, { inlineData: { mimeType, data } }] },
+      ],
+      config: { responseMimeType: 'application/json' },
+    });
 
-    for (const model of models) {
-      try {
-        const res = await ai.models.generateContent({
-          model,
-          contents: [{ role: 'user', parts: [{ text: prompt }, { inlineData: { mimeType, data } }] }],
-          config: { responseMimeType: 'application/json' },
-        });
-        const raw = JSON.parse(res.text || '{}');
-        const checked = LivingSceneSchema.safeParse(raw);
-        if (checked.success) {
-          return Response.json({ scene: checked.data, model });
-        }
-        lastErr = 'Director JSON failed LivingScene validation';
-      } catch (err) {
-        lastErr = (err as Error).message;
-      }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(res.text || '{}');
+    } catch {
+      return Response.json({ error: 'Director returned non-JSON' }, { status: 502 });
     }
-
-    return Response.json({ error: lastErr }, { status: 502 });
+    // Server-side contract check: never ship an unvalidated scene to the client.
+    const checked = LivingSceneSchema.safeParse(raw);
+    if (!checked.success) {
+      return Response.json(
+        { error: 'Director JSON failed LivingScene validation', issues: checked.error.issues.slice(0, 5) },
+        { status: 502 },
+      );
+    }
+    return Response.json({ scene: checked.data });
   } catch (err) {
     return Response.json({ error: (err as Error).message }, { status: 500 });
   }

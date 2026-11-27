@@ -1,15 +1,14 @@
 {
   "enabled": true,
-  "name": "Run Core, Stage & Simulation Tests",
-  "description": "Automatically runs Vitest + fast-check Property-Based Tests whenever core schema, vision, stage motion, or MNA circuit solver files change.",
+  "name": "Run Role 1 Core, Vision & Sim Tests",
+  "description": "Automatically runs Vitest + fast-check Property-Based Tests whenever frozen contracts, ink extraction, or MNA circuit simulation files change.",
   "version": "1",
   "when": {
     "type": "fileEdited",
     "patterns": [
       "src/core/**/*.ts",
       "src/vision/**/*.ts",
-      "src/sim/**/*.ts",
-      "src/stage/**/*.ts"
+      "src/sim/**/*.ts"
     ]
   },
   "then": {

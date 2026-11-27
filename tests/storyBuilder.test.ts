@@ -1,14 +1,14 @@
 import { describe, it, expect } from 'vitest';
-import { buildStoryFromPrompt } from '../src/core/storyBuilder';
-import { VisualStagePayloadSchema } from '../src/core/visualSchema';
+import { buildStoryVignette } from '../src/core/storyBuilder';
+import { LivingSceneSchema } from '../src/core/schema';
 
-describe('Story Mode Animated Storyboard Builder', () => {
-  it('builds a valid multi-beat story_board payload from a written story prompt', () => {
-    const payload = buildStoryFromPrompt('A lone traveler walks through a rainy night city toward a glowing spark');
-    expect(payload.kind).toBe('story_board');
-    expect(payload.story?.beats.length).toBeGreaterThanOrEqual(3);
-    expect(payload.story?.beats[0].setting).toBe('city');
-    expect(payload.story?.beats[0].weather).toBe('rain');
-    expect(VisualStagePayloadSchema.safeParse(payload).success).toBe(true);
+describe('Offline Story Vignette Builder (LivingScene v1)', () => {
+  it('builds a valid story_scene LivingScene for two friends holding hands', () => {
+    const scene = buildStoryVignette('two friends holding hands in the rain');
+    expect(scene.intent).toBe('story_scene');
+    expect(LivingSceneSchema.safeParse(scene).success).toBe(true);
+    expect(scene.steps.some((s) => s.op === 'animateObject')).toBe(true);
+    expect(scene.steps.some((s) => s.op === 'camera')).toBe(true);
+    expect(scene.steps.some((s) => s.op === 'setMood')).toBe(true);
   });
 });

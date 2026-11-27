@@ -1,9 +1,9 @@
 {
   "name": "SkyMate — Living Notebook",
   "short_name": "SkyMate",
-  "description": "Honest living notebook companion with live animations, math, circuits, and character voices.",
+  "description": "Draw your friend on real paper and bring any notebook page to life.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0b0d12",
-  "theme_color": "#0b0d12"
+  "background_color": "#04060f",
+  "theme_color": "#04060f"
 }

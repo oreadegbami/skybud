@@ -1,7 +1,7 @@
-import type { MathStep, VisualStagePayload } from './visualSchema';
+import type { ChoreographyStep, LivingScene } from './schema';
 
 export interface SolvedMathResult {
-  visual: VisualStagePayload;
+  scene: LivingScene;
   answerText: string;
 }
 
@@ -11,10 +11,8 @@ function fmt(n: number): string {
 }
 
 /**
- * Parses and solves single-variable linear equations like:
- *   "solve 2x + 4 = 8", "3x - 5 = 10", "-2x + 6 = 14", "4x + 2 = 2x + 10", "x/2 + 3 = 7"
- * and simple arithmetic expressions like "25 * 4 + 12".
- * Guarantees animated step-by-step math works even in Offline Mode!
+ * Offline zero-eval algebra & arithmetic explainer that compiles directly into
+ * a frozen v1.0 `LivingScene` (`intent: 'explainer'`) using `mathStep` + `speak`.
  */
 export function trySolveMathOffline(input: string): SolvedMathResult | null {
   const cleaned = input
@@ -22,7 +20,7 @@ export function trySolveMathOffline(input: string): SolvedMathResult | null {
     .replace(/\?+$/, '')
     .trim();
 
-  // 1. Linear equation with one letter variable: LHS = RHS
+  // 1. Linear equation with one variable: LHS = RHS
   const eqMatch = cleaned.match(/^([^=]+)=([^=]+)$/);
   if (eqMatch) {
     const lhsRaw = eqMatch[1].replace(/\s+/g, '');
@@ -31,7 +29,6 @@ export function trySolveMathOffline(input: string): SolvedMathResult | null {
     if (varMatch) {
       const v = varMatch[0];
       const parseSide = (side: string): { coeff: number; constant: number } | null => {
-        // Split into signed terms
         const norm = side.replace(/-/g, '+-').replace(/^\+/, '');
         const terms = norm.split('+').filter(Boolean);
         let coeff = 0;
@@ -66,8 +63,10 @@ export function trySolveMathOffline(input: string): SolvedMathResult | null {
         const a = L.coeff - R.coeff;
         const b = L.constant;
         const c = R.constant;
-        const steps: MathStep[] = [
+        const steps: ChoreographyStep[] = [
+          { op: 'setMood', theme: 'default', particles: 'none' },
           {
+            op: 'mathStep',
             label: 'Start',
             expression: `${eqMatch[1].trim()} = ${eqMatch[2].trim()}`,
             note: `Goal: isolate ${v} cleanly.`,
@@ -76,16 +75,28 @@ export function trySolveMathOffline(input: string): SolvedMathResult | null {
 
         if (Math.abs(a) < 1e-10) {
           const same = Math.abs(b - c) < 1e-10;
+          const msg = same
+            ? `The ${v} terms cancel out and both sides match — any value of ${v} works.`
+            : `The ${v} terms cancel out leaving ${fmt(b)} = ${fmt(c)}, which is a contradiction — no solution exists.`;
           steps.push({
+            op: 'mathStep',
             label: 'Result',
-            expression: same ? 'Infinite solutions (identity)' : 'No solution (contradiction)',
+            expression: same ? 'Infinite solutions' : 'No solution',
             isFinal: true,
           });
+          steps.push({ op: 'speak', text: msg });
           return {
-            visual: { kind: 'math_board', title: `Equation Check (${v})`, mood: 'blunt', mathSteps: steps },
-            answerText: same
-              ? `The ${v} terms cancel out completely and both sides match — literally any number works.`
-              : `Hold up — the ${v} terms cancel out leaving ${fmt(b)} = ${fmt(c)}, which is impossible. No solution exists.`,
+            scene: {
+              version: 1,
+              intent: 'explainer',
+              visualAction: 'replace',
+              title: `Equation Check (${v})`,
+              objects: [{ id: 'eq_main', label: cleaned.slice(0, 60), bbox: [0.1, 0.2, 0.8, 0.6], role: 'equation' }],
+              steps,
+              simulation: 'none',
+              memorySummary: `Checked equation "${cleaned}" (${same ? 'identity' : 'no solution'}).`,
+            },
+            answerText: msg,
           };
         }
 
@@ -93,6 +104,7 @@ export function trySolveMathOffline(input: string): SolvedMathResult | null {
           const moveSign = R.coeff > 0 ? `- ${fmt(R.coeff)}${v}` : `+ ${fmt(-R.coeff)}${v}`;
           const leftStr = `${fmt(a)}${v}${b !== 0 ? (b > 0 ? ` + ${fmt(b)}` : ` - ${fmt(-b)}`) : ''}`;
           steps.push({
+            op: 'mathStep',
             label: `Collect ${v}`,
             expression: `${leftStr} = ${fmt(c)}`,
             note: `Apply ${moveSign} to both sides.`,
@@ -103,12 +115,14 @@ export function trySolveMathOffline(input: string): SolvedMathResult | null {
         if (Math.abs(b) > 1e-10) {
           const op = b > 0 ? `- ${fmt(b)}` : `+ ${fmt(-b)}`;
           steps.push({
+            op: 'mathStep',
             label: 'Move constant',
             expression: `${fmt(a)}${v} = ${fmt(c)} ${op}`,
             strike: b > 0 ? `+ ${fmt(b)}` : `- ${fmt(-b)}`,
-            note: `Cancel the constant on the left by doing ${op} on both sides.`,
+            note: `Apply ${op} to both sides.`,
           });
           steps.push({
+            op: 'mathStep',
             label: 'Simplify',
             expression: `${fmt(a)}${v} = ${fmt(rhsAfterMove)}`,
           });
@@ -117,14 +131,16 @@ export function trySolveMathOffline(input: string): SolvedMathResult | null {
         const sol = rhsAfterMove / a;
         if (Math.abs(a - 1) > 1e-10) {
           steps.push({
+            op: 'mathStep',
             label: `Divide by ${fmt(a)}`,
             expression: `${v} = ${fmt(rhsAfterMove)} / ${fmt(a)}`,
             highlight: `${fmt(a)}`,
-            note: `Divide both sides by ${fmt(a)} to isolate ${v}.`,
+            note: `Divide both sides by ${fmt(a)}.`,
           });
         }
 
         steps.push({
+          op: 'mathStep',
           label: 'Answer',
           expression: `${v} = ${fmt(sol)}`,
           highlight: `${v} = ${fmt(sol)}`,
@@ -132,44 +148,55 @@ export function trySolveMathOffline(input: string): SolvedMathResult | null {
           isFinal: true,
         });
 
+        const answerText = `Move the constant over, divide by ${fmt(a)}, and you get ${v} = ${fmt(sol)}.`;
+        steps.push({ op: 'speak', text: answerText, highlightTargetId: 'eq_main' });
+
         return {
-          visual: {
-            kind: 'math_board',
+          scene: {
+            version: 1,
+            intent: 'explainer',
+            visualAction: 'replace',
             title: `Solving for ${v}`,
-            mood: 'confident',
-            mathSteps: steps,
+            objects: [{ id: 'eq_main', label: cleaned.slice(0, 60), bbox: [0.1, 0.2, 0.8, 0.6], role: 'equation' }],
+            steps,
+            simulation: 'none',
+            memorySummary: `Solved "${cleaned}" step-by-step (${v} = ${fmt(sol)}).`,
           },
-          answerText: `Clean and quick: move the constant over, divide by ${fmt(a)}, and you get ${v} = ${fmt(sol)}. Watch the steps draw out on top.`,
+          answerText,
         };
       }
     }
   }
 
-  // 2. Pure safe arithmetic (digits, +, -, *, /, ^, parentheses, spaces)
+  // 2. Pure safe arithmetic (zero eval / Function)
   const arith = cleaned.replace(/×/g, '*').replace(/÷/g, '/');
   if (/^[\d\s+\-*/().]+$/.test(arith) && /[+\-*/]/.test(arith) && arith.length <= 48) {
-    try {
-      // Safe recursive-descent evaluator (NO eval / Function!)
-      const val = evalSafeArithmetic(arith);
-      if (val !== null && Number.isFinite(val)) {
-        const steps: MathStep[] = [
-          { label: 'Expression', expression: cleaned },
-          { label: 'Result', expression: `= ${fmt(val)}`, highlight: fmt(val), isFinal: true },
-        ];
-        return {
-          visual: { kind: 'math_board', title: 'Quick Calculation', mood: 'confident', mathSteps: steps },
-          answerText: `${cleaned} comes out to ${fmt(val)}.`,
-        };
-      }
-    } catch {
-      return null;
+    const val = evalSafeArithmetic(arith);
+    if (val !== null && Number.isFinite(val)) {
+      const answerText = `${cleaned} equals ${fmt(val)}.`;
+      return {
+        scene: {
+          version: 1,
+          intent: 'explainer',
+          visualAction: 'replace',
+          title: 'Quick Calculation',
+          objects: [{ id: 'eq_main', label: cleaned.slice(0, 60), bbox: [0.1, 0.25, 0.8, 0.5], role: 'equation' }],
+          steps: [
+            { op: 'mathStep', label: 'Expression', expression: cleaned },
+            { op: 'mathStep', label: 'Result', expression: `= ${fmt(val)}`, highlight: fmt(val), isFinal: true },
+            { op: 'speak', text: answerText, highlightTargetId: 'eq_main' },
+          ],
+          simulation: 'none',
+          memorySummary: `Computed ${cleaned} = ${fmt(val)}.`,
+        },
+        answerText,
+      };
     }
   }
 
   return null;
 }
 
-/** Tiny zero-eval recursive-descent arithmetic parser (+ - * / parentheses). */
 function evalSafeArithmetic(expr: string): number | null {
   const s = expr.replace(/\s+/g, '');
   let pos = 0;

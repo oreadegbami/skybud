@@ -5,5 +5,4 @@ dist
 .env.local
 .env.*.local
 *.log
-skymate_sync.txt
 # IMPORTANT: NEVER gitignore .kiro/ — Kiroween requires .kiro/ committed in the repo!
