@@ -29,6 +29,7 @@ export function stripDataUrlPrefix(dataUrl: string): { mimeType: string; data: s
 
 export const MODELS = {
   director: process.env.GEMINI_DIRECTOR_MODEL || 'gemini-3.8-flash',
+  directorFallback: process.env.GEMINI_CHAT_MODEL || 'gemini-3.5-flash-lite',
   chat: process.env.GEMINI_CHAT_MODEL || 'gemini-3.5-flash-lite',
   tts: process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-lite-tts',
   ttsFallback: 'gemini-3.8-flash-tts',

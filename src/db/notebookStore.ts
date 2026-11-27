@@ -1,10 +1,15 @@
 import Dexie, { type Table } from 'dexie';
 import type { CharacterRig, MemoryEntry, NotebookPage } from '../core/schema';
+import type { NotebookMessage, NotebookThread, StoredSettings } from '../core/notebookTypes';
+import type { PersonaId, PersonaProfile } from '../core/personas';
 
 class SkyMateDB extends Dexie {
   companions!: Table<CharacterRig, string>;
   pages!: Table<NotebookPage, string>;
   memories!: Table<MemoryEntry, number>;
+  notebooks!: Table<NotebookThread, string>;
+  messages!: Table<NotebookMessage, string>;
+  settings!: Table<StoredSettings, string>;
 
   constructor() {
     super('SkyMateNotebookDB');
@@ -13,11 +18,20 @@ class SkyMateDB extends Dexie {
       pages: 'id, intent, createdAt',
       memories: '++id, pageId, createdAt',
     });
+    this.version(2).stores({
+      companions: 'id, createdAt',
+      pages: 'id, intent, createdAt',
+      memories: '++id, pageId, createdAt',
+      notebooks: 'id, updatedAt, createdAt',
+      messages: 'id, notebookId, createdAt',
+      settings: 'key',
+    });
   }
 }
 
 export const db = new SkyMateDB();
 
+// --- Legacy v0.1/v0.2 exports kept intact ---
 export async function saveCompanion(rig: CharacterRig): Promise<void> {
   await db.companions.put(rig);
 }
@@ -47,4 +61,44 @@ export async function deleteNotebookPage(id: string): Promise<void> {
 export async function getRecentMemories(limit = 6): Promise<string[]> {
   const rows = await db.memories.orderBy('createdAt').reverse().limit(limit).toArray();
   return rows.map((r) => r.summary);
+}
+
+export async function addMemory(pageId: string, summary: string, mood = 'general'): Promise<void> {
+  if (!summary.trim()) return;
+  await db.memories.add({ pageId, summary: summary.trim().slice(0, 240), mood, createdAt: Date.now() });
+}
+
+// --- v0.3 Notebook Threads & Settings ---
+export async function listNotebooks(): Promise<NotebookThread[]> {
+  return db.notebooks.orderBy('updatedAt').reverse().toArray();
+}
+
+export async function saveNotebook(nb: NotebookThread): Promise<void> {
+  await db.notebooks.put(nb);
+}
+
+export async function deleteNotebook(id: string): Promise<void> {
+  await db.messages.where('notebookId').equals(id).delete();
+  await db.notebooks.delete(id);
+}
+
+export async function listMessages(notebookId: string): Promise<NotebookMessage[]> {
+  return db.messages.where('notebookId').equals(notebookId).sortBy('createdAt');
+}
+
+export async function addMessage(msg: NotebookMessage): Promise<void> {
+  await db.messages.put(msg);
+}
+
+export async function loadSettings(): Promise<StoredSettings> {
+  const row = await db.settings.get('active_persona');
+  return row ?? { key: 'active_persona', personaId: 'sky', voiceEnabled: true };
+}
+
+export async function saveSettings(
+  personaId: PersonaId,
+  voiceEnabled: boolean,
+  customPersona?: PersonaProfile,
+): Promise<void> {
+  await db.settings.put({ key: 'active_persona', personaId, customPersona, voiceEnabled });
 }
