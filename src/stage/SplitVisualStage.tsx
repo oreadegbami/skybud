@@ -378,7 +378,19 @@ export function SplitVisualStage({
 
         ctx.fillStyle = '#f1f5f9';
         ctx.font = '600 12px system-ui, sans-serif';
-        ctx.fillText(`${beat.sceneLabel}: ${beat.narration}`, 12, H - 10);
+        {
+          // Wrap narration to at most 2 lines so it never clips on narrow phones
+          const words = `${beat.sceneLabel}: ${beat.narration}`.split(' ');
+          const maxW = W - 24;
+          const lines: string[] = [''];
+          for (const w of words) {
+            const t = lines[lines.length - 1] ? `${lines[lines.length - 1]} ${w}` : w;
+            if (ctx.measureText(t).width <= maxW) lines[lines.length - 1] = t;
+            else if (lines.length < 2) lines.push(w);
+            else { lines[1] = `${lines[1].replace(/\s*\S*$/, '')}…`; break; }
+          }
+          lines.forEach((ln, i) => ctx.fillText(ln, 12, H - 10 - (lines.length - 1 - i) * 15));
+        }
         return;
       }
 

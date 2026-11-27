@@ -4,6 +4,6 @@
   "description": "Draw your friend on real paper and bring any notebook page to life.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#04060f",
-  "theme_color": "#04060f"
+  "background_color": "#f5f2ec",
+  "theme_color": "#f5f2ec"
 }

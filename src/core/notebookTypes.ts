@@ -12,6 +12,7 @@ export interface NotebookMessage {
   attachmentKind?: 'doodle' | 'photo';
   visual?: VisualStagePayload | null;
   voiceName?: string;
+  personaName?: string;
   createdAt: number;
 }
 

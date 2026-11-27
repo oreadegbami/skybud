@@ -67,7 +67,7 @@ export function PersonaPickerSheet({
         {/* Open-ended character creator */}
         <div className="custom-persona-box">
           <strong className="small">Cast Anyone or Any Archetype</strong>
-          <div className="row gap-6">
+          <div className="stack gap-6">
             <input
               type="text"
               className="composer-text grow"
