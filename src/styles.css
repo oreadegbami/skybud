@@ -36,6 +36,7 @@ html, body {
 }
 .mode-pill.on { border-color: var(--green); color: var(--green); }
 .mode-pill.off { border-color: var(--pink); color: var(--pink); }
+.mode-pill:disabled { cursor: default; opacity: 0.85; }
 
 .panel {
   background: var(--panel); border: 1px solid var(--line); border-radius: 16px;

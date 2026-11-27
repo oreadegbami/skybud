@@ -23,7 +23,27 @@ type View = 'shelf' | 'snap_companion' | 'snap_page' | 'stage';
 
 export function App() {
   const [view, setView] = useState<View>('shelf');
-  const [online, setOnline] = useState(true);
+  const [online, setOnline] = useState(false);
+  const [aiAvailable, setAiAvailable] = useState(false);
+
+  // Start offline; only enable Online AI when the server reports a configured key.
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/health', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { ai?: boolean } | null) => {
+        if (cancelled) return;
+        const ok = Boolean(j && j.ai);
+        setAiAvailable(ok);
+        setOnline(ok);
+      })
+      .catch(() => {
+        if (!cancelled) setAiAvailable(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [busyMsg, setBusyMsg] = useState('');
   const [companion, setCompanion] = useState<CharacterRig>(() =>
     defaultStickmanRig(SAMPLE_FIXTURES[0].cutoutSvgDataUrl, 'Sky'),
@@ -139,8 +159,9 @@ export function App() {
         </button>
         <button
           className={`mode-pill ${online ? 'on' : 'off'}`}
-          onClick={() => setOnline((v) => !v)}
-          title="Toggle Online Gemini Mode vs Local Offline Engine"
+          onClick={() => aiAvailable && setOnline((v) => !v)}
+          disabled={!aiAvailable}
+          title={aiAvailable ? 'Toggle Online Gemini Mode vs Local Offline Engine' : 'Online AI not configured on this deployment, running the Local Offline Engine'}
         >
           {online ? '● Online AI' : '○ Offline Mode'}
         </button>
