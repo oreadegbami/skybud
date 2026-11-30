@@ -1,3 +1,4 @@
+import { ALLOWED_VOICE_NAMES } from '../src/core/personas.js';
 import { checkRateLimit, getGeminiClient, MODELS } from './_lib/gemini.js';
 import { ensureWav } from './_lib/wav.js';
 
@@ -21,8 +22,9 @@ export async function POST(req: Request): Promise<Response> {
   } catch {
     return Response.json({ error: 'Bad JSON' }, { status: 400 });
   }
-  const text = (body.text || '').trim().slice(0, 350);
+  const text = (body.text || '').trim().slice(0, 420);
   if (!text) return Response.json({ error: 'Empty text' }, { status: 400 });
+  const voiceName = body.voiceName && ALLOWED_VOICE_NAMES.has(body.voiceName) ? body.voiceName : 'Puck';
 
   const models = [MODELS.tts, MODELS.ttsFallback].filter((m, i, a) => m && a.indexOf(m) === i);
   let lastErr = 'No audio returned';
@@ -34,14 +36,14 @@ export async function POST(req: Request): Promise<Response> {
         config: {
           responseModalities: ['AUDIO'],
           speechConfig: {
-            voiceConfig: { prebuiltVoiceConfig: { voiceName: body.voiceName || 'Puck' } },
+            voiceConfig: { prebuiltVoiceConfig: { voiceName } },
           },
         },
       });
       const part = res.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data);
       if (!part?.inlineData?.data) continue;
       const wav = ensureWav(new Uint8Array(Buffer.from(part.inlineData.data, 'base64')), part.inlineData.mimeType);
-      return Response.json({ mimeType: 'audio/wav', model, audioBase64: Buffer.from(wav).toString('base64') });
+      return Response.json({ mimeType: 'audio/wav', model, voiceName, audioBase64: Buffer.from(wav).toString('base64') });
     } catch (err) {
       lastErr = (err as Error).message;
     }
