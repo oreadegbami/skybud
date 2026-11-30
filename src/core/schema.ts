@@ -122,6 +122,14 @@ export const ChoreographyStepSchema = z.discriminatedUnion('op', [
     particles: ParticleKindSchema.default('none'),
   }),
   z.object({
+    op: z.literal('interact'),
+    action: z.enum(['tap', 'push', 'sit', 'pull', 'celebrate']),
+    x: z.number().finite().min(0).max(1),
+    y: z.number().finite().min(0).max(1),
+    targetId: z.string().min(1).optional(),
+    durationMs: z.number().finite().min(150).max(6000).default(900),
+  }),
+  z.object({
     op: z.literal('camera'),
     zoom: z.number().finite().min(0.75).max(2.2).default(1),
     panX: z.number().finite().min(-0.4).max(0.4).default(0),
@@ -179,6 +187,10 @@ export const ChoreographyStepSchema = z.discriminatedUnion('op', [
     highlight: z.string().max(48).optional(),
     note: z.string().max(130).optional(),
     isFinal: z.boolean().optional(),
+    // Optional morph fields per v1.1 contract
+    morphFrom: z.string().optional(),
+    morphTo: z.string().optional(),
+    focusX: z.number().finite().min(0).max(1).optional(),
   }),
   z.object({
     op: z.literal('drawCallout'),
@@ -213,7 +225,7 @@ export const LivingSceneSchema = z.object({
   visualAction: VisualActionSchema.optional(),
   title: z.string().min(1).max(80),
   objects: z.array(PageObjectSchema).max(32),
-  steps: z.array(ChoreographyStepSchema).min(1).max(30),
+  steps: z.array(ChoreographyStepSchema).min(1).max(36),
   controls: z.array(SceneControlSchema).max(6).optional(),
   /** Optional deterministic simulation hook (e.g. 'rlc_mna' attaches src/sim/circuitMna.ts) */
   simulation: z.enum(['none', 'rlc_mna']).default('none').optional(),
