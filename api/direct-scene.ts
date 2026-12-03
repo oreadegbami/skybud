@@ -4,7 +4,10 @@ import { sanitizeLivingScene } from './_lib/sanitizeScene.js';
 import type { SceneIntent } from '../src/core/schema.js';
 
 // Model IDs come from the shared helper (env-overridable on Vercel).
-const MODELS = [SHARED_MODELS.director, SHARED_MODELS.chat].filter((m, i, a) => m && a.indexOf(m) === i);
+// gemini-3-flash-preview is the last resort: it had open quota when the others returned 503.
+const MODELS = [SHARED_MODELS.director, SHARED_MODELS.chat, 'gemini-3-flash-preview'].filter(
+  (m, i, a) => m && a.indexOf(m) === i,
+);
 const PER_MODEL_TIMEOUT_MS = 14_000;
 
 interface DirectSceneBody {
