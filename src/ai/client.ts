@@ -164,6 +164,9 @@ export async function directLivingScene(params: {
   memories: string[];
   companionName: string;
   online: boolean;
+  history?: string[];
+  persona?: { name?: string; directive?: string; speakingStyle?: string };
+  activeSceneTitle?: string;
 }): Promise<{ scene: LivingScene; mode: 'online' | 'offline' }> {
   if (!params.online) {
     return { scene: buildOfflineScene(params.cutout, params.hintIntent, params.userNote), mode: 'offline' };
@@ -178,8 +181,11 @@ export async function directLivingScene(params: {
         userNote: params.userNote,
         memories: params.memories,
         companionName: params.companionName,
+        history: params.history,
+        persona: params.persona,
+        activeSceneTitle: params.activeSceneTitle,
       }),
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(25_000),
     });
     if (!res.ok) {
       return { scene: buildOfflineScene(params.cutout, params.hintIntent, params.userNote), mode: 'offline' };
@@ -244,6 +250,7 @@ function speakWebSpeech(text: string): void {
 }
 
 let currentSource: AudioBufferSourceNode | null = null;
+let currentSpeakAbort: AbortController | null = null;
 let speakSeq = 0;
 
 function base64ToArrayBuffer(b64: string): ArrayBuffer {
@@ -255,10 +262,17 @@ function base64ToArrayBuffer(b64: string): ArrayBuffer {
 
 /**
  * Speak as the companion. Online: Gemini TTS via /api/speak (WAV), played through the primed
- * AudioContext. Offline, or on any failure/timeout: instant Web Speech API fallback.
+ * AudioContext with single-channel abortable fetch (15s timeout). Offline, or on any failure/timeout:
+ * instant Web Speech API fallback.
  */
-export function speakCompanion(text: string, online = false): void {
+export function speakCompanion(text: string, online = false, voiceName?: string): void {
   const mySeq = ++speakSeq;
+  try {
+    currentSpeakAbort?.abort();
+  } catch {
+    /* ignore */
+  }
+  currentSpeakAbort = null;
   try {
     currentSource?.stop();
   } catch {
@@ -270,13 +284,16 @@ export function speakCompanion(text: string, online = false): void {
     speakWebSpeech(text);
     return;
   }
+  const controller = new AbortController();
+  currentSpeakAbort = controller;
+  const timeoutId = setTimeout(() => controller.abort(), 15_000);
   void (async () => {
     try {
       const res = await fetch('/api/speak', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text }),
-        signal: AbortSignal.timeout(9_000),
+        body: JSON.stringify({ text, voiceName }),
+        signal: controller.signal,
       });
       if (!res.ok) throw new Error(`speak ${res.status}`);
       const json = (await res.json()) as { audioBase64?: string };
@@ -294,6 +311,9 @@ export function speakCompanion(text: string, online = false): void {
       currentSource = src;
     } catch {
       if (mySeq === speakSeq) speakWebSpeech(text);
+    } finally {
+      clearTimeout(timeoutId);
+      if (currentSpeakAbort === controller) currentSpeakAbort = null;
     }
   })();
 }
