@@ -188,8 +188,8 @@ export const ChoreographyStepSchema = z.discriminatedUnion('op', [
     note: z.string().max(130).optional(),
     isFinal: z.boolean().optional(),
     // Optional morph fields per v1.1 contract
-    morphFrom: z.string().optional(),
-    morphTo: z.string().optional(),
+    morphFrom: z.string().max(140).optional(),
+    morphTo: z.string().max(140).optional(),
     focusX: z.number().finite().min(0).max(1).optional(),
   }),
   z.object({

@@ -144,7 +144,8 @@ export async function rigCharacter(
       signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) return { rig: local, mode: 'offline' };
-    const json = (await res.json()) as { rig?: unknown };
+    const json = (await res.json()) as { rig?: unknown; usedFallback?: boolean };
+    if (json.usedFallback) return { rig: local, mode: 'offline' };
     const parsed = CharacterRigSchema.safeParse({
       ...(typeof json.rig === 'object' && json.rig ? json.rig : {}),
       id: `rig_${Date.now().toString(36)}`,
@@ -190,9 +191,9 @@ export async function directLivingScene(params: {
     if (!res.ok) {
       return { scene: buildOfflineScene(params.cutout, params.hintIntent, params.userNote), mode: 'offline' };
     }
-    const json = (await res.json()) as { scene?: unknown };
+    const json = (await res.json()) as { scene?: unknown; usedFallback?: boolean };
     const { scene, usedFallback } = parseLivingScene(json.scene, params.hintIntent);
-    return { scene, mode: usedFallback ? 'offline' : 'online' };
+    return { scene, mode: usedFallback || json.usedFallback ? 'offline' : 'online' };
   } catch {
     return { scene: buildOfflineScene(params.cutout, params.hintIntent, params.userNote), mode: 'offline' };
   }

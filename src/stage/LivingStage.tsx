@@ -299,6 +299,11 @@ export function LivingStage({ scene, companion, persona = BUILTIN_PERSONAS[0], r
     }
   }, [scene, stepIdx, online, voiceName]);
 
+  // Per-frame values the canvas loop reads through a ref, so step changes and slider
+  // drags do not tear down the RAF loop or reload the stage images (avoids flicker).
+  const liveRef = useRef({ stepIdx, rlcTrace, ctrlVals });
+  liveRef.current = { stepIdx, rlcTrace, ctrlVals };
+
   // Main 60 FPS Living Canvas Loop (Canvas 2D)
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -325,6 +330,7 @@ export function LivingStage({ scene, companion, persona = BUILTIN_PERSONAS[0], r
 
     const draw = (now: number) => {
       raf = requestAnimationFrame(draw);
+      const { stepIdx, rlcTrace, ctrlVals } = liveRef.current;
       const dt = Math.min(0.05, (now - lastT) / 1000);
       lastT = now;
       const tSec = now / 1000;
@@ -641,7 +647,7 @@ export function LivingStage({ scene, companion, persona = BUILTIN_PERSONAS[0], r
 
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [scene, companion, rawPhotoUrl, cutoutUrl, rlcTrace, ctrlVals, stepIdx, hasMathSteps, hasCircuit]);
+  }, [scene, companion, rawPhotoUrl, cutoutUrl, hasMathSteps, hasCircuit]);
 
   const recordClip = () => {
     const canvas = canvasRef.current;

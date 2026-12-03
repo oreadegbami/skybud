@@ -25,10 +25,13 @@ export async function POST(req: Request): Promise<Response> {
     }
     const { mimeType, data } = stripDataUrlPrefix(body.imageDataUrl);
     const memoryBlock = (body.memories || []).slice(0, 6).map((m, i) => `${i + 1}. ${m}`).join('\n');
-    const historyBlock = (body.history || []).slice(-4).join('\n');
+    const historyBlock = (body.history || [])
+      .slice(-4)
+      .map((h) => String(h).slice(0, 400))
+      .join('\n');
     const activeName = body.persona?.name || body.companionName || 'Sky';
     const personaContext = body.persona?.directive
-      ? `\nPersona directive: ${body.persona.directive}`
+      ? `\nPersona directive: ${String(body.persona.directive).slice(0, 400)}`
       : '';
 
     const prompt = `You are ${activeName}, a warm, sharp hand-drawn companion living inside the user's paper notebook.${personaContext}
@@ -99,7 +102,11 @@ Use ONLY the 12 operations listed above. All coordinates must be in [0, 1] and b
           continue;
         }
         const sanitized = sanitizeScene(raw, 'explainer');
-        return Response.json({ scene: sanitized.scene, model });
+        if (sanitized.usedFallback && model !== models[models.length - 1]) {
+          lastErr = 'Director output failed validation';
+          continue;
+        }
+        return Response.json({ scene: sanitized.scene, model, usedFallback: sanitized.usedFallback });
       } catch (err) {
         lastErr = (err as Error).message;
       }
