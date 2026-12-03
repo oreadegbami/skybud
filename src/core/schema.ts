@@ -276,7 +276,7 @@ export function resolveNextScene(
   incoming: LivingScene | null | undefined,
   action: VisualAction = incoming ? 'replace' : 'clear',
 ): LivingScene | null {
-  if (action === 'keep') return incoming ?? current;
+  if (action === 'keep') return current ?? incoming ?? null;
   if (action === 'clear') return null;
   return incoming ?? null;
 }
