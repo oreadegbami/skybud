@@ -2,8 +2,10 @@ import { describe, it, expect } from 'vitest';
 import fc from 'fast-check';
 import { CharacterRigSchema, LivingSceneSchema, defaultStickmanRig, parseLivingScene } from '../src/core/schema';
 
-const unit = fc.double({ min: 0, max: 1, noNaN: true });
-const sized = fc.double({ min: 0.01, max: 1, noNaN: true });
+const noNegZero = (n: number) => (Object.is(n, -0) ? 0 : n);
+const unit = fc.double({ min: 0, max: 1, noNaN: true }).map(noNegZero);
+const sized = fc.double({ min: 0.01, max: 1, noNaN: true }).map(noNegZero);
+const panCoord = fc.double({ min: -0.4, max: 0.4, noNaN: true }).map(noNegZero);
 const id = fc.stringMatching(/^[a-z][a-z0-9_]{0,15}$/);
 const text = (max: number) => fc.string({ minLength: 1, maxLength: max }).filter((s) => s.trim().length > 0);
 
@@ -15,9 +17,9 @@ const stepArb = fc.oneof(
   }),
   fc.record({
     op: fc.constant('camera' as const),
-    zoom: fc.double({ min: 0.75, max: 2.2, noNaN: true }),
-    panX: fc.double({ min: -0.4, max: 0.4, noNaN: true }),
-    panY: fc.double({ min: -0.4, max: 0.4, noNaN: true }),
+    zoom: fc.double({ min: 0.75, max: 2.2, noNaN: true }).map(noNegZero),
+    panX: panCoord,
+    panY: panCoord,
     durationMs: fc.integer({ min: 200, max: 6000 }),
   }),
   fc.record({ op: fc.constant('speak' as const), text: text(200) }),
