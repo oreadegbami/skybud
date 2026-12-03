@@ -20,7 +20,7 @@ export async function POST(req: Request): Promise<Response> {
     const msg = (body.message || '').trim().slice(0, 600);
     if (!msg) return Response.json({ error: 'Empty message' }, { status: 400 });
 
-    const prompt = `You are ${body.companionName || 'Sky'}, a loyal, sharp hand-drawn friend living on the user's notebook page "${body.sceneTitle || 'Notebook'}" (${body.sceneIntent || 'study_note'}).
+    const prompt = `You are ${body.companionName || 'Sky'}, a loyal, sharp hand-drawn friend living on the user's notebook page "${body.sceneTitle || 'Notebook'}" (${body.sceneIntent || 'explainer'}).
 Recent memories: ${(body.memories || []).slice(0, 5).join(' | ') || 'none'}
 User says: "${msg}"
 Reply ONLY in valid JSON:

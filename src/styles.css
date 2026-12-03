@@ -118,8 +118,18 @@ h3 { font-size: 14px; text-transform: uppercase; letter-spacing: 0.06em; color: 
 
 .canvas-wrap {
   border-radius: 14px; overflow: hidden; border: 1px solid var(--line); background: #060a16;
+  width: 100%; aspect-ratio: 3 / 2; min-height: min(56vh, 420px);
+  display: flex; align-items: center; justify-content: center;
 }
-.canvas-wrap canvas { display: block; width: 100%; height: auto; }
+.canvas-wrap canvas { display: block; width: 100%; height: 100%; object-fit: contain; }
+.stage-panel { min-height: calc(100dvh - 84px); justify-content: space-between; }
+.persona-strip {
+  display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; -webkit-overflow-scrolling: touch;
+}
+.persona-chip {
+  flex: 0 0 auto; padding: 6px 12px; display: inline-flex; flex-direction: column; align-items: flex-start; gap: 2px;
+}
+.persona-chip small { font-size: 10.5px; }
 .speech-bubble {
   background: var(--panel-2); border-left: 3px solid var(--cyan);
   border-radius: 10px; padding: 10px 12px; font-size: 14px;
@@ -141,8 +151,12 @@ h3 { font-size: 14px; text-transform: uppercase; letter-spacing: 0.06em; color: 
 .tool-btn.active { border-color: var(--cyan); color: var(--cyan); background: rgba(8, 247, 254, 0.12); }
 .tool-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 .tool-btn .swatch { width: 14px; height: 14px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.4); }
+.sketch-scroll {
+  max-height: 58vh; overflow-y: auto; border-radius: 12px; border: 1px solid var(--line);
+  background: #fbf8f0; -webkit-overflow-scrolling: touch;
+}
 .sketch-pad {
-  width: 100%; height: auto; aspect-ratio: 480 / 320; border-radius: 12px; border: 1px solid var(--line);
+  width: 100%; height: auto; border: 0;
   touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
   background: #fbf8f0; cursor: crosshair; display: block;
 }

@@ -19,7 +19,7 @@ export function SnapCropper({ mode, onCancel, onConfirm }: Props) {
   const [imgEl, setImgEl] = useState<HTMLImageElement | null>(null);
   const [crop, setCrop] = useState({ x: 0.12, y: 0.16, w: 0.76, h: 0.56 });
   const [cleanStrength, setCleanStrength] = useState(0.52);
-  const [intent, setIntent] = useState<SceneIntent>(mode === 'companion' ? 'character' : 'study_note');
+  const [intent, setIntent] = useState<SceneIntent>(mode === 'companion' ? 'character' : 'explainer');
   const [userNote, setUserNote] = useState('');
   const [cutout, setCutout] = useState<InkCutout | null>(null);
   const [rawCropUrl, setRawCropUrl] = useState('');
@@ -106,7 +106,7 @@ export function SnapCropper({ mode, onCancel, onConfirm }: Props) {
           <p className="muted">
             {mode === 'companion'
               ? 'Draw a stickman, anime character, or creature on any paper (even lined!), then snap it.'
-              : 'Snap any circuit diagram, class note, truck doodle, or handwritten journal entry.'}
+              : 'Snap any equation, class note, circuit diagram, or expressive doodle.'}
           </p>
           <div className="row wrap">
             <label className="btn primary grow">
@@ -182,10 +182,9 @@ export function SnapCropper({ mode, onCancel, onConfirm }: Props) {
               <div className="intent-row">
                 {(
                   [
-                    ['study_note', 'Study Note'],
-                    ['circuit', 'Circuit Lab'],
-                    ['toybox', 'Vehicle / Toy'],
-                    ['journal_card', 'Journal / Heart'],
+                    ['explainer', 'Explainer / Math / RLC'],
+                    ['story_scene', 'Story / Doodle'],
+                    ['character', 'Character'],
                   ] as const
                 ).map(([k, label]) => (
                   <button
@@ -201,9 +200,11 @@ export function SnapCropper({ mode, onCancel, onConfirm }: Props) {
               <input
                 className="text-input"
                 placeholder={
-                  intent === 'circuit'
-                    ? 'Optional note: e.g. Explain this RLC circuit'
-                    : 'Optional note: What did you draw or want explained?'
+                  intent === 'explainer'
+                    ? 'Optional note: e.g. 2x + 4 = 8 or Explain this RLC circuit'
+                    : intent === 'story_scene'
+                      ? 'Optional note: What story or doodle did you draw?'
+                      : 'Optional note: Describe your character'
                 }
                 value={userNote}
                 onChange={(e) => setUserNote(e.target.value)}

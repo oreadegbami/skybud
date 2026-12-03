@@ -7,6 +7,8 @@ import {
   type LivingScene,
   type SceneIntent,
 } from '../core/schema';
+import { trySolveMathOffline } from '../core/mathSolver';
+import { buildStoryVignette } from '../core/storyBuilder';
 
 let sharedAudioCtx: AudioContext | null = null;
 
@@ -28,90 +30,100 @@ export function primeAudioContext(): void {
 }
 
 function buildOfflineScene(cutout: InkCutout, hintIntent: SceneIntent, userNote: string): LivingScene {
-  if (hintIntent === 'circuit') {
+  if (hintIntent === 'story_scene') {
+    return buildStoryVignette(userNote || 'Your sketch comes alive on the page');
+  }
+
+  if (hintIntent === 'character') {
     return {
       version: 1,
-      intent: 'circuit',
-      title: userNote || 'Offline Circuit Lab',
+      intent: 'character',
+      visualAction: 'replace',
+      title: userNote || 'Living Companion',
+      objects: [
+        { id: 'companion_ink', label: 'Your Companion', bbox: [0.22, 0.18, 0.56, 0.64], role: 'character' },
+      ],
+      steps: [
+        { op: 'setMood', theme: 'warm_bloom', particles: 'fireflies' },
+        { op: 'animateObject', targetId: 'companion_ink', motion: 'breathe', intensity: 1, durationMs: 2200 },
+        { op: 'walkTo', x: 0.28, y: 0.76, durationMs: 800 },
+        { op: 'emote', mood: 'happy', durationMs: 1200 },
+        {
+          op: 'speak',
+          text: 'Your character is awake off the lined paper! Connect online for full Gemini personality & scene direction.',
+          highlightTargetId: 'companion_ink',
+        },
+      ],
+      simulation: 'none',
+      memorySummary: `Woke up a hand-drawn character offline (${cutout.inkPixels} ink pixels).`,
+    };
+  }
+
+  // `explainer`: try deterministic offline algebra/arithmetic first, then RLC circuit lab, then general diagram walkthrough.
+  const solvedMath = userNote.trim() ? trySolveMathOffline(userNote) : null;
+  if (solvedMath) {
+    return solvedMath.scene;
+  }
+
+  if (/\b(circuit|rlc|resistor|capacitor|inductor|ohm|voltage|current|amp)\b/i.test(userNote)) {
+    return {
+      version: 1,
+      intent: 'explainer',
+      visualAction: 'replace',
+      title: userNote || 'Offline RLC Circuit Lab',
       objects: [
         { id: 'loop', label: 'Drawn Circuit Loop', bbox: [0.15, 0.15, 0.7, 0.7], role: 'circuit_node' },
       ],
       steps: [
         { op: 'setMood', theme: 'neon_lab', particles: 'sparks' },
-        { op: 'pulseCircuit', active: true, voltage: 9, resistance: 2.5 },
+        { op: 'pulseCircuit', active: true, voltage: 9, resistance: 2.5, inductance: 0.65, capacitance: 1.2 },
+        {
+          op: 'flow',
+          path: [
+            [0.2, 0.25],
+            [0.8, 0.25],
+            [0.8, 0.75],
+            [0.2, 0.75],
+            [0.2, 0.25],
+          ],
+          color: '#34d399',
+          label: 'i(t)',
+          speed: 1.2,
+        },
         { op: 'walkTo', x: 0.22, y: 0.78, durationMs: 700 },
-        { op: 'speak', text: 'Offline MNA Circuit Solver is live! Drag Voltage, Resistance, and Capacitance below to see real-time current response.', highlightTargetId: 'loop' },
+        {
+          op: 'speak',
+          text: 'Offline MNA Circuit Solver is live! Drag Voltage, Resistance, and Capacitance below to see real-time current response.',
+          highlightTargetId: 'loop',
+        },
       ],
       controls: [
         { id: 'voltage', label: 'Voltage', min: 1, max: 24, value: 9, unit: 'V' },
         { id: 'resistance', label: 'Resistance', min: 0.5, max: 15, value: 2.5, unit: 'Ω' },
         { id: 'capacitance', label: 'Capacitance', min: 0.2, max: 5, value: 1.2, unit: 'F' },
       ],
+      simulation: 'rlc_mna',
       memorySummary: `Ran offline RLC circuit simulation for "${userNote || 'hand-drawn circuit'}".`,
-    };
-  }
-
-  if (hintIntent === 'toybox') {
-    const wheels = cutout.detectedCircles.slice(0, 2).map((c, idx) => ({
-      id: `wheel_${idx}`,
-      label: `Wheel ${idx + 1}`,
-      // r is normalized by max(w, h); convert to per-axis fractions so wheels stay round on 3:2 pages
-      bbox: (() => {
-        const m = Math.max(cutout.width, cutout.height);
-        const rx = (c.r * m) / Math.max(1, cutout.width);
-        const ry = (c.r * m) / Math.max(1, cutout.height);
-        return [
-          Math.max(0, c.cx - rx),
-          Math.max(0, c.cy - ry),
-          Math.max(0.01, Math.min(1, rx * 2)),
-          Math.max(0.01, Math.min(1, ry * 2)),
-        ] as [number, number, number, number];
-      })(),
-      role: 'wheel' as const,
-    }));
-    return {
-      version: 1,
-      intent: 'toybox',
-      title: userNote || 'Offline Drawn Vehicle',
-      objects: [
-        { id: 'veh_1', label: 'Drawn Vehicle', bbox: [0.18, 0.25, 0.64, 0.5], role: 'vehicle' },
-        ...wheels,
-      ],
-      steps: [
-        { op: 'emote', mood: 'hype', durationMs: 700 },
-        { op: 'mountVehicle', vehicleId: 'veh_1' },
-        { op: 'speak', text: `Lifted your sketch offline (${wheels.length} wheel${wheels.length === 1 ? '' : 's'} spotted)! Hit Gas or Reverse below to drive.`, highlightTargetId: 'veh_1' },
-      ],
-      memorySummary: `Lifted a hand-drawn vehicle offline (${wheels.length} wheels detected).`,
-    };
-  }
-
-  if (hintIntent === 'journal_card') {
-    return {
-      version: 1,
-      intent: 'journal_card',
-      title: userNote || 'Living Margin Note',
-      objects: [{ id: 'note_heart', label: 'Your Note', bbox: [0.2, 0.2, 0.6, 0.55], role: 'heart' }],
-      steps: [
-        { op: 'setMood', theme: 'warm_bloom', particles: 'hearts' },
-        { op: 'walkTo', x: 0.2, y: 0.78, durationMs: 800 },
-        { op: 'emote', mood: 'comfort', durationMs: 1000 },
-        { op: 'speak', text: "I'm right here on the page with you. Even offline, your notebook stays alive.", highlightTargetId: 'note_heart' },
-      ],
-      memorySummary: 'Created an offline living journal card.',
     };
   }
 
   return {
     version: 1,
-    intent: 'study_note',
-    title: userNote || 'Living Ink Sketch',
-    objects: [{ id: 'sketch_main', label: 'Lifted Ink', bbox: [0.16, 0.16, 0.68, 0.64], role: 'annotation_target' }],
+    intent: 'explainer',
+    visualAction: 'replace',
+    title: userNote || 'Living Ink Explainer',
+    objects: [{ id: 'sketch_main', label: 'Lifted Ink', bbox: [0.16, 0.16, 0.68, 0.64], role: 'diagram_part' }],
     steps: [
+      { op: 'spotlight', targetId: 'sketch_main', label: 'Lifted off your notebook', dimBackdrop: 0.45 },
       { op: 'walkTo', x: 0.24, y: 0.76, durationMs: 750 },
-      { op: 'pointAt', targetId: 'sketch_main', label: `${cutout.inkPixels} ink px lifted` },
-      { op: 'speak', text: 'I stripped the lined paper and lifted your ink cleanly! Connect online with Gemini to unlock full auto-explanation.', highlightTargetId: 'sketch_main' },
+      { op: 'drawCallout', targetId: 'sketch_main', text: `${cutout.inkPixels} ink px lifted`, color: '#38bdf8' },
+      {
+        op: 'speak',
+        text: 'I stripped the lined paper and lifted your ink cleanly! Connect online with Gemini to unlock full auto-explanation.',
+        highlightTargetId: 'sketch_main',
+      },
     ],
+    simulation: 'none',
     memorySummary: `Lifted a notebook sketch offline (${cutout.inkPixels} ink pixels).`,
   };
 }
@@ -152,6 +164,9 @@ export async function directLivingScene(params: {
   memories: string[];
   companionName: string;
   online: boolean;
+  history?: string[];
+  persona?: { name?: string; directive?: string; speakingStyle?: string };
+  activeSceneTitle?: string;
 }): Promise<{ scene: LivingScene; mode: 'online' | 'offline' }> {
   if (!params.online) {
     return { scene: buildOfflineScene(params.cutout, params.hintIntent, params.userNote), mode: 'offline' };
@@ -166,8 +181,11 @@ export async function directLivingScene(params: {
         userNote: params.userNote,
         memories: params.memories,
         companionName: params.companionName,
+        history: params.history,
+        persona: params.persona,
+        activeSceneTitle: params.activeSceneTitle,
       }),
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(25_000),
     });
     if (!res.ok) {
       return { scene: buildOfflineScene(params.cutout, params.hintIntent, params.userNote), mode: 'offline' };
@@ -232,6 +250,7 @@ function speakWebSpeech(text: string): void {
 }
 
 let currentSource: AudioBufferSourceNode | null = null;
+let currentSpeakAbort: AbortController | null = null;
 let speakSeq = 0;
 
 function base64ToArrayBuffer(b64: string): ArrayBuffer {
@@ -243,10 +262,17 @@ function base64ToArrayBuffer(b64: string): ArrayBuffer {
 
 /**
  * Speak as the companion. Online: Gemini TTS via /api/speak (WAV), played through the primed
- * AudioContext. Offline, or on any failure/timeout: instant Web Speech API fallback.
+ * AudioContext with single-channel abortable fetch (15s timeout). Offline, or on any failure/timeout:
+ * instant Web Speech API fallback.
  */
-export function speakCompanion(text: string, online = false): void {
+export function speakCompanion(text: string, online = false, voiceName?: string): void {
   const mySeq = ++speakSeq;
+  try {
+    currentSpeakAbort?.abort();
+  } catch {
+    /* ignore */
+  }
+  currentSpeakAbort = null;
   try {
     currentSource?.stop();
   } catch {
@@ -258,13 +284,16 @@ export function speakCompanion(text: string, online = false): void {
     speakWebSpeech(text);
     return;
   }
+  const controller = new AbortController();
+  currentSpeakAbort = controller;
+  const timeoutId = setTimeout(() => controller.abort(), 15_000);
   void (async () => {
     try {
       const res = await fetch('/api/speak', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text }),
-        signal: AbortSignal.timeout(9_000),
+        body: JSON.stringify({ text, voiceName }),
+        signal: controller.signal,
       });
       if (!res.ok) throw new Error(`speak ${res.status}`);
       const json = (await res.json()) as { audioBase64?: string };
@@ -282,6 +311,9 @@ export function speakCompanion(text: string, online = false): void {
       currentSource = src;
     } catch {
       if (mySeq === speakSeq) speakWebSpeech(text);
+    } finally {
+      clearTimeout(timeoutId);
+      if (currentSpeakAbort === controller) currentSpeakAbort = null;
     }
   })();
 }
