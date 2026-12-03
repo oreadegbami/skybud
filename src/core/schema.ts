@@ -1,12 +1,14 @@
 import { z } from 'zod';
 
 /**
- * FROZEN v1.0 CONTRACT — Role 1 owns this file; Role 2 (Stage) & Role 3 (AI/API) build against it.
+ * SkyBud v1.2 Contract (strictly additive on top of frozen v1.0/v1.1; keeps `version: 1`).
  *
  * Three unified intents:
  *  - `character`: Wake Up Companion (lifted ink + 10-pt rig + idle breathing/sway)
- *  - `explainer`: YouTube-style visual teaching (notes, math, physics, circuits + optional MNA sim hook)
- *  - `story_scene`: Living doodle / short 3-5 beat animated vignette (friendship, love, vehicles, journal)
+ *  - `explainer`: Universal visual teaching for ANY subject (calculus, algebra, biology,
+ *                 physics, economics, architecture, circuits, notes) — supports both
+ *                 uploaded ink AND prompt-only programmatic diagrams (`drawDiagram`).
+ *  - `story_scene`: Living doodle / short 3-5 beat animated vignette.
  */
 export const SceneIntentSchema = z.enum([
   'character',
@@ -90,6 +92,15 @@ export const MotionStyleSchema = z.enum([
 ]);
 export type MotionStyle = z.infer<typeof MotionStyleSchema>;
 
+export const InteractActionSchema = z.enum([
+  'tap',
+  'push',
+  'sit',
+  'pull',
+  'celebrate',
+]);
+export type InteractAction = z.infer<typeof InteractActionSchema>;
+
 export const MoodThemeSchema = z.enum([
   'default',
   'warm_bloom',
@@ -111,8 +122,49 @@ export const ParticleKindSchema = z.enum([
 export type ParticleKind = z.infer<typeof ParticleKindSchema>;
 
 /**
- * Deterministic choreography primitives — Role 2 renders every op reliably at 60 FPS,
- * and Role 3's Gemini director composes scenes strictly from these primitives.
+ * Programmatic diagram primitives for prompt-only visual teaching
+ * (calculus curves, tangent lines, biology cells, physics vectors, architectures, timelines).
+ */
+export const DiagramElementSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('axes'),
+    xLabel: z.string().max(24).default('x'),
+    yLabel: z.string().max(24).default('y'),
+    origin: Point2DSchema.default([0.16, 0.78]),
+    width: z.number().finite().min(0.2).max(0.85).default(0.68),
+    height: z.number().finite().min(0.2).max(0.75).default(0.54),
+  }),
+  z.object({
+    kind: z.literal('curve'),
+    points: z.array(Point2DSchema).min(2).max(48),
+    color: z.string().max(24).default('#60a5fa'),
+    label: z.string().max(48).optional(),
+    fillUnder: z.boolean().optional(),
+    dashed: z.boolean().optional(),
+  }),
+  z.object({
+    kind: z.literal('node'),
+    id: z.string().min(1).max(40).optional(),
+    x: z.number().finite().min(0.05).max(0.95),
+    y: z.number().finite().min(0.08).max(0.92),
+    w: z.number().finite().min(0.06).max(0.45).default(0.18),
+    h: z.number().finite().min(0.05).max(0.35).default(0.1),
+    shape: z.enum(['box', 'circle', 'pill']).default('box'),
+    label: z.string().min(1).max(60),
+    color: z.string().max(24).default('#d97757'),
+  }),
+  z.object({
+    kind: z.literal('arrow'),
+    from: Point2DSchema,
+    to: Point2DSchema,
+    label: z.string().max(40).optional(),
+    color: z.string().max(24).default('#e5e2d9'),
+  }),
+]);
+export type DiagramElement = z.infer<typeof DiagramElementSchema>;
+
+/**
+ * Deterministic choreography primitives — rendered at 60 FPS by LivingStage.tsx.
  */
 export const ChoreographyStepSchema = z.discriminatedUnion('op', [
   // --- Shared Narrative & Atmosphere ---
@@ -120,14 +172,6 @@ export const ChoreographyStepSchema = z.discriminatedUnion('op', [
     op: z.literal('setMood'),
     theme: MoodThemeSchema,
     particles: ParticleKindSchema.default('none'),
-  }),
-  z.object({
-    op: z.literal('interact'),
-    action: z.enum(['tap', 'push', 'sit', 'pull', 'celebrate']),
-    x: z.number().finite().min(0).max(1),
-    y: z.number().finite().min(0).max(1),
-    targetId: z.string().min(1).optional(),
-    durationMs: z.number().finite().min(150).max(6000).default(900),
   }),
   z.object({
     op: z.literal('camera'),
@@ -143,7 +187,7 @@ export const ChoreographyStepSchema = z.discriminatedUnion('op', [
     highlightTargetId: z.string().optional(),
   }),
 
-  // --- Living Doodle & Story Vignette (`story_scene` & `character`) ---
+  // --- Living Doodle, Character & Physical Stage Interaction ---
   z.object({
     op: z.literal('animateObject'),
     targetId: z.string().min(1),
@@ -160,12 +204,26 @@ export const ChoreographyStepSchema = z.discriminatedUnion('op', [
     durationMs: z.number().finite().min(100).max(10000).default(900),
   }),
   z.object({
+    op: z.literal('interact'),
+    action: InteractActionSchema,
+    x: z.number().finite().min(0).max(1),
+    y: z.number().finite().min(0).max(1),
+    targetId: z.string().min(1).optional(),
+    durationMs: z.number().finite().min(150).max(6000).default(700),
+  }),
+  z.object({
     op: z.literal('emote'),
     mood: z.enum(['happy', 'curious', 'hype', 'calm', 'comfort', 'blunt']),
     durationMs: z.number().finite().min(200).max(10000).default(1200),
   }),
 
-  // --- YouTube-Style Explainer (`explainer`: Notes, Math, Diagrams, Circuits) ---
+  // --- Universal Visual Explainer (`explainer`) ---
+  z.object({
+    op: z.literal('drawDiagram'),
+    title: z.string().max(64).optional(),
+    clearPrevious: z.boolean().default(false).optional(),
+    elements: z.array(DiagramElementSchema).min(1).max(20),
+  }),
   z.object({
     op: z.literal('spotlight'),
     targetId: z.string().min(1),
@@ -183,14 +241,13 @@ export const ChoreographyStepSchema = z.discriminatedUnion('op', [
     op: z.literal('mathStep'),
     label: z.string().max(48).optional(),
     expression: z.string().min(1).max(140),
+    morphFrom: z.string().max(140).optional(),
+    morphTo: z.string().max(140).optional(),
+    focusX: z.number().finite().min(0).max(1).optional(),
     strike: z.string().max(48).optional(),
     highlight: z.string().max(48).optional(),
     note: z.string().max(130).optional(),
     isFinal: z.boolean().optional(),
-    // Optional morph fields per v1.1 contract
-    morphFrom: z.string().max(140).optional(),
-    morphTo: z.string().max(140).optional(),
-    focusX: z.number().finite().min(0).max(1).optional(),
   }),
   z.object({
     op: z.literal('drawCallout'),
@@ -227,7 +284,6 @@ export const LivingSceneSchema = z.object({
   objects: z.array(PageObjectSchema).max(32),
   steps: z.array(ChoreographyStepSchema).min(1).max(36),
   controls: z.array(SceneControlSchema).max(6).optional(),
-  /** Optional deterministic simulation hook (e.g. 'rlc_mna' attaches src/sim/circuitMna.ts) */
   simulation: z.enum(['none', 'rlc_mna']).default('none').optional(),
   memorySummary: z.string().min(1).max(280),
 });
@@ -269,7 +325,7 @@ export function clamp01(v: number): number {
 }
 
 /**
- * Pure anti-sticky resolver: determines whether the stage keeps, replaces, or clears its scene.
+ * Pure anti-sticky resolver: preserves active scene on `keep` (`current ?? incoming`).
  */
 export function resolveNextScene(
   current: LivingScene | null,
@@ -313,10 +369,6 @@ export function fallbackLivingScene(intent: SceneIntent = 'explainer', title = '
   };
 }
 
-/**
- * Guaranteed-safe parser for AI or stored LivingScene payloads.
- * Never throws — degrades malformed objects cleanly to a valid LivingScene.
- */
 export function parseLivingScene(
   raw: unknown,
   fallbackIntent: SceneIntent = 'explainer',
@@ -347,7 +399,7 @@ export function defaultStickmanRig(textureDataUrl = '', name = 'Sky'): Character
     },
     personality: {
       voiceStyle: 'warm, sharp, honest friend',
-      greeting: `Hey! I'm ${name} — fresh off your lined paper. Show me what we're working on today.`,
+      greeting: `Hey! I'm ${name} — ready to explore math, diagrams, or sketches together.`,
       traits: ['curious', 'honest', 'playful'],
     },
     createdAt: Date.now(),
