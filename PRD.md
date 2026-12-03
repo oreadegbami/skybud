@@ -1,10 +1,10 @@
-# SkyMate — Product Requirements Document (v1.0 Clean Reset)
+# SkyBud — Product Requirements Document (v1.0 Clean Reset)
 
 **Tagline:** Draw it. Snap it. Watch your notebook come alive.  
 **Target:** Kiroween 2026 (Frankenstein Category — Dec 4 deadline) & Mobile-First PWA Launch on Vercel.
 
 ## 1. Core Product Vision
-SkyMate is a **visual-first living notebook**, not a chatbot. When a user sketches on the expandable pad or snaps a real lined-paper notebook page, the animated stage owns the screen (~80%) and brings *their actual lifted ink* to life in under 2 seconds using deterministic, unbreakable choreography primitives directed by Gemini.
+SkyBud is a **visual-first living notebook**, not a chatbot. When a user sketches on the expandable pad or snaps a real lined-paper notebook page, the animated stage owns the screen (~80%) and brings *their actual lifted ink* to life in under 2 seconds using deterministic, unbreakable choreography primitives directed by Gemini.
 
 ### Non-Negotiable Anti-Drift Rules
 1. **Stage First, Not Chat First:** No "Deep coding mode", no walls of roleplay text, no generic chatbot clutter.

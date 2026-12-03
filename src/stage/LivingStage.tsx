@@ -664,7 +664,7 @@ export function LivingStage({ scene, companion, persona = BUILTIN_PERSONAS[0], r
         const blob = new Blob(chunks, { type: 'video/webm' });
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
-        a.download = `skymate-${scene.intent}.webm`;
+        a.download = `skybud-${scene.intent}.webm`;
         a.click();
       };
       setRecording(true);

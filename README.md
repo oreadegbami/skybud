@@ -1,4 +1,4 @@
-# SkyMate (v0.2)
+# SkyBud (v1.1)
 
 **Draw your friend into existence. Bring any notebook page to life.**
 

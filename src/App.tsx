@@ -174,7 +174,7 @@ export function App() {
       <header className="topbar">
         <button className="brand" onClick={() => setView('shelf')}>
           <span className="dot" />
-          <strong>SKY</strong>MATE <small>v1.1</small>
+          <strong>SKY</strong>BUD <small>v1.1</small>
         </button>
         <button
           className={`mode-pill ${online ? 'on' : 'off'}`}

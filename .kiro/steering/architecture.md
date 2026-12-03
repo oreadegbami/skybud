@@ -1,4 +1,4 @@
-# SkyMate Architecture Steering (v1.0 Clean Reset)
+# SkyBud Architecture Steering (v1.0 Clean Reset)
 
 ## Strict 3-Role Partitioning
 - **Role 1 (Vision, Core, Sim, DB, Specs):** `PRD.md`, `.kiro/`, `src/core/`, `src/vision/`, `src/sim/`, `src/db/`, `tests/`.
