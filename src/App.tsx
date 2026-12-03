@@ -1,61 +1,81 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BUILTIN_PERSONAS, getPersonaById, type PersonaProfile } from './core/personas';
-import { resolveNextScene, type CharacterRig, type InkCutout, type LivingScene } from './core/schema';
-import { SAMPLE_FIXTURES } from './core/sampleFixtures';
 import {
   addMemory,
-  getLatestCompanion,
   getRecentMemories,
   listCustomPersonas,
   loadSettings,
   saveSettings,
 } from './db/notebookStore';
+import {
+  appendTimelineChapter,
+  chargeAnimationMode,
+  ContinuousLessonStage,
+  createCreditWallet,
+  type AnimationMode,
+  type AnimationTimelineSpec,
+  type ContinuousChapterMetadata,
+  type CreditWallet,
+} from './anim';
 import { directScene, primeAudioContext, speakCompanion, stopSpeaking } from './ai/client';
-import { LivingStage } from './stage/LivingStage';
 import { ClaudeComposer } from './ui/ClaudeComposer';
 import { PersonaPicker } from './ui/PersonaPicker';
-import { SketchPad } from './ui/SketchPad';
-import { SnapCropper } from './ui/SnapCropper';
+import { SnapDrawDrawer } from './ui/SnapDrawDrawer';
 
 interface ThreadMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
   sceneTitle?: string;
+  modeBadge?: string;
   source?: 'online' | 'offline';
 }
 
 interface QuickStarter {
   label: string;
   prompt: string;
-  fixtureId?: string;
+  recommendedMode: AnimationMode;
 }
 
 const STARTERS: QuickStarter[] = [
-  { label: 'Teach me calculus visually', prompt: 'Teach me calculus visually — show slope, tangent line, and power rule on f(x) = x^2' },
-  { label: 'Explain how a cell makes ATP', prompt: 'Explain a biology cell diagram showing how mitochondria generate ATP with animated flow' },
-  { label: 'Solve 2x + 4 = 8 step-by-step', prompt: 'Solve 2x + 4 = 8' },
-  { label: 'Animate two drawn friends', prompt: 'Two friends holding hands in soft rain', fixtureId: 'sample_two_friends' },
+  {
+    label: 'Teach me calculus visually',
+    prompt: 'Teach me calculus visually — show slope, tangent line, and power rule on f(x) = x^2',
+    recommendedMode: 'ultra',
+  },
+  {
+    label: 'Chemistry of attachment (Cutaway)',
+    prompt: 'Explain the neurochemistry of love and attachment from the VTA to dopamine and oxytocin',
+    recommendedMode: 'pro',
+  },
+  {
+    label: 'Series RLC circuit transient',
+    prompt: 'Explain a series RLC circuit transient response, damping ratio, and energy oscillation',
+    recommendedMode: 'ultra',
+  },
+  {
+    label: 'How mitochondria produce ATP',
+    prompt: 'Explain how mitochondria produce ATP during aerobic vs anaerobic respiration',
+    recommendedMode: 'plus',
+  },
 ];
 
-export interface AppProps {
-  /**
-   * Optional modal hooks so Hark can wire Olamide's existing SketchPad & SnapCropper
-   * directly into the Claude composer's "Draw" and "Snap / Upload" buttons.
-   */
-  renderSketchModal?: (onComplete: (cutout: InkCutout) => void, onClose: () => void) => React.ReactNode;
-  renderSnapModal?: (onComplete: (cutout: InkCutout, rawUrl?: string) => void, onClose: () => void) => React.ReactNode;
-}
-
-export const App: React.FC<AppProps> = ({ renderSketchModal, renderSnapModal }) => {
+export const App: React.FC = () => {
   const [customPersonas, setCustomPersonas] = useState<PersonaProfile[]>([]);
   const [personaId, setPersonaId] = useState<string>('sky');
   const [voiceEnabled, setVoiceEnabled] = useState<boolean>(true);
-  const [companion, setCompanion] = useState<CharacterRig | null>(null);
+  const [animationMode, setAnimationMode] = useState<AnimationMode>('ultra');
+  const [autoContinue, setAutoContinue] = useState<boolean>(true);
+  const [wallet, setWallet] = useState<CreditWallet>(() => createCreditWallet(40));
 
-  const [activeScene, setActiveScene] = useState<LivingScene | null>(null);
+  const [activeTimeline, setActiveTimeline] = useState<AnimationTimelineSpec | null>(null);
+  const [chapterMeta, setChapterMeta] = useState<ContinuousChapterMetadata>({
+    chapterIndex: 1,
+    chapterTitle: '',
+    hasMoreChapters: false,
+  });
+  const [isFetchingNextChapter, setIsFetchingNextChapter] = useState<boolean>(false);
   const [cutoutUrl, setCutoutUrl] = useState<string | undefined>(undefined);
-  const [rawPhotoUrl, setRawPhotoUrl] = useState<string | undefined>(undefined);
   const [pendingUploadUrl, setPendingUploadUrl] = useState<string | null>(null);
   const [stageExpanded, setStageExpanded] = useState<boolean>(true);
 
@@ -63,9 +83,8 @@ export const App: React.FC<AppProps> = ({ renderSketchModal, renderSnapModal }) 
   const [draft, setDraft] = useState<string>('');
   const [busy, setBusy] = useState<boolean>(false);
   const [statusLabel, setStatusLabel] = useState<'ready' | 'online' | 'offline'>('ready');
-  const [modalMode, setModalMode] = useState<'none' | 'sketch' | 'snap'>('none');
+  const [drawerTab, setDrawerTab] = useState<'closed' | 'draw' | 'snap'>('closed');
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
 
   const allPersonas = useMemo(
@@ -79,29 +98,19 @@ export const App: React.FC<AppProps> = ({ renderSketchModal, renderSnapModal }) 
 
   useEffect(() => {
     void (async () => {
-      const [settings, customs, rig] = await Promise.all([
+      const [settings, customs] = await Promise.all([
         loadSettings(),
         listCustomPersonas(),
-        getLatestCompanion(),
       ]);
       setCustomPersonas(customs);
       setPersonaId(settings.personaId);
       setVoiceEnabled(settings.voiceEnabled);
-      if (rig) setCompanion(rig);
     })();
   }, []);
 
   useEffect(() => {
     threadEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages, busy]);
-
-  const handleSpeakStep = useCallback(
-    (text: string) => {
-      if (!voiceEnabled) return;
-      void speakCompanion(text, activePersona.voiceName);
-    },
-    [voiceEnabled, activePersona.voiceName],
-  );
 
   const handleSelectPersona = (p: PersonaProfile) => {
     setPersonaId(p.id);
@@ -115,24 +124,40 @@ export const App: React.FC<AppProps> = ({ renderSketchModal, renderSnapModal }) 
     void saveSettings(personaId, next);
   };
 
+  const handleSpeakBeat = useCallback(
+    async (text: string, onAudioReady?: (ctx: AudioContext, node: AudioNode) => void) => {
+      if (!voiceEnabled) return;
+      await speakCompanion(text, activePersona.voiceName, onAudioReady);
+    },
+    [voiceEnabled, activePersona.voiceName],
+  );
+
   const runPrompt = async (
     textInput: string,
-    opts?: { imageDataUrl?: string; cutoutPreview?: string; rawUrl?: string },
+    opts?: { imageDataUrl?: string; modeOverride?: AnimationMode },
   ) => {
     const cleanText = textInput.trim();
     const imageToSend = opts?.imageDataUrl ?? pendingUploadUrl ?? undefined;
+    const modeToUse = opts?.modeOverride ?? animationMode;
     if (!cleanText && !imageToSend) return;
 
     primeAudioContext();
     stopSpeaking();
+
+    const charged = chargeAnimationMode(wallet, modeToUse, cleanText || 'Visual Sketch');
+    if (charged.ok) {
+      setWallet(charged.wallet);
+    }
+
     setBusy(true);
     setDraft('');
     setPendingUploadUrl(null);
+    if (opts?.modeOverride) setAnimationMode(opts.modeOverride);
 
     const userMsg: ThreadMessage = {
       id: `u_${Date.now()}`,
       role: 'user',
-      text: cleanText || 'Explain this notebook sketch visually.',
+      text: cleanText || 'Explain and animate my notebook sketch.',
     };
     setMessages((prev) => [...prev, userMsg]);
 
@@ -143,92 +168,97 @@ export const App: React.FC<AppProps> = ({ renderSketchModal, renderSnapModal }) 
       const res = await directScene({
         userNote: cleanText || undefined,
         imageDataUrl: imageToSend,
+        animationMode: modeToUse,
+        chapterIndex: 1,
         history,
         memories,
         persona: activePersona,
-        activeSceneTitle: activeScene?.title,
+        activeSceneTitle: activeTimeline?.title,
       });
 
-      const nextScene = resolveNextScene(activeScene, res.scene, res.scene.visualAction ?? 'replace');
-      setActiveScene(nextScene);
+      setActiveTimeline(res.timeline);
+      setChapterMeta(res.chapterMeta);
       setStageExpanded(true);
       setStatusLabel(res.source);
-
-      if (opts?.cutoutPreview) setCutoutUrl(opts.cutoutPreview);
-      else if (!imageToSend) setCutoutUrl(undefined);
-
-      if (opts?.rawUrl) setRawPhotoUrl(opts.rawUrl);
-      else if (!imageToSend) setRawPhotoUrl(undefined);
+      setCutoutUrl(imageToSend);
 
       setMessages((prev) => [
         ...prev,
         {
           id: `a_${Date.now()}`,
           role: 'assistant',
-          text: res.replyText,
-          sceneTitle: nextScene?.title,
+          text: res.deepExplanation,
+          sceneTitle: res.timeline.title,
+          modeBadge: `${modeToUse.toUpperCase()} · ${res.timeline.beats.length} beats`,
           source: res.source,
         },
       ]);
 
-      if (nextScene) {
-        void addMemory(`page_${Date.now()}`, nextScene.memorySummary, nextScene.intent);
-      }
-      if (voiceEnabled && res.replyText) {
-        void speakCompanion(res.replyText, activePersona.voiceName);
-      }
+      void addMemory(`page_${Date.now()}`, `Explored "${res.timeline.title}"`, modeToUse);
     } finally {
       setBusy(false);
     }
   };
 
-  const handleStarterClick = (starter: QuickStarter) => {
-    primeAudioContext();
-    if (starter.fixtureId) {
-      const fx = SAMPLE_FIXTURES.find((f) => f.id === starter.fixtureId);
-      if (fx) {
-        setActiveScene(fx.scene);
-        setCutoutUrl(fx.cutoutSvgDataUrl);
-        setRawPhotoUrl(fx.paperSvgDataUrl);
-        setStageExpanded(true);
-        const speak = fx.scene.steps.find((s) => s.op === 'speak');
-        const reply = speak && speak.op === 'speak' ? speak.text : fx.scene.memorySummary;
-        setMessages((prev) => [
-          ...prev,
-          { id: `u_${Date.now()}`, role: 'user', text: starter.label },
-          { id: `a_${Date.now() + 1}`, role: 'assistant', text: reply, sceneTitle: fx.scene.title, source: 'offline' },
-        ]);
-        return;
-      }
-    }
-    void runPrompt(starter.prompt);
-  };
+  // Seamless background chapter continuation for continuous lectures
+  const handleRequestNextChapter = useCallback(async () => {
+    if (!activeTimeline || !chapterMeta.hasMoreChapters || isFetchingNextChapter) return;
+    const nextIdx = chapterMeta.chapterIndex + 1;
+    const nextPrompt =
+      chapterMeta.nextChapterPrompt ||
+      `Continue teaching "${activeTimeline.title}" — Part ${nextIdx}: deeper derivations and worked examples`;
 
-  const handleDirectFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setPendingUploadUrl(reader.result);
-        setRawPhotoUrl(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
-  };
+    setIsFetchingNextChapter(true);
+    try {
+      const res = await directScene({
+        userNote: nextPrompt,
+        animationMode: activeTimeline.mode,
+        chapterIndex: nextIdx,
+        persona: activePersona,
+        activeSceneTitle: activeTimeline.title,
+      });
+
+      setActiveTimeline((prev) =>
+        prev
+          ? appendTimelineChapter(prev, res.timeline.beats, {
+              extraTokens: res.timeline.initialTokens,
+            })
+          : res.timeline,
+      );
+      setChapterMeta({
+        chapterIndex: nextIdx,
+        chapterTitle: res.timeline.title,
+        hasMoreChapters: res.chapterMeta.hasMoreChapters && nextIdx < 3,
+        nextChapterPrompt: res.chapterMeta.nextChapterPrompt,
+      });
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `a_ch_${Date.now()}`,
+          role: 'assistant',
+          text: res.deepExplanation,
+          sceneTitle: `${activeTimeline.title} · Part ${nextIdx}`,
+          modeBadge: `PART ${nextIdx} APPENDED`,
+          source: res.source,
+        },
+      ]);
+    } finally {
+      setIsFetchingNextChapter(false);
+    }
+  }, [activeTimeline, chapterMeta, isFetchingNextChapter, activePersona]);
 
   const handleNewThread = () => {
     stopSpeaking();
-    setActiveScene(null);
+    setActiveTimeline(null);
     setCutoutUrl(undefined);
-    setRawPhotoUrl(undefined);
     setPendingUploadUrl(null);
     setMessages([]);
     setDraft('');
+    setChapterMeta({ chapterIndex: 1, chapterTitle: '', hasMoreChapters: false });
   };
 
-  const isHome = messages.length === 0 && !activeScene;
+  const isHome = messages.length === 0 && !activeTimeline;
 
   return (
     <div className="app-shell">
@@ -236,7 +266,7 @@ export const App: React.FC<AppProps> = ({ renderSketchModal, renderSnapModal }) 
         <button type="button" className="brand-btn" onClick={handleNewThread}>
           <span className="brand-mark" aria-hidden="true">✦</span>
           <span className="brand-name">SkyBud</span>
-          <span className="brand-version">v1.2</span>
+          <span className="brand-version">Studio</span>
         </button>
 
         <div className="top-bar-right">
@@ -249,34 +279,31 @@ export const App: React.FC<AppProps> = ({ renderSketchModal, renderSnapModal }) 
             personas={allPersonas}
             active={activePersona}
             voiceEnabled={voiceEnabled}
+            credits={wallet.balance}
             onSelect={handleSelectPersona}
             onToggleVoice={handleToggleVoice}
           />
         </div>
       </header>
 
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/*"
-        className="sr-only"
-        onChange={handleDirectFileUpload}
-      />
-
       {isHome ? (
         <main className="home-canvas">
           <div className="home-center">
             <h1 className="editorial-greeting">What are we exploring today?</h1>
             <p className="editorial-sub">
-              Ask any question, solve calculus or algebra visually, or attach a sketch of any diagram to watch it come alive.
+              Ask any question for a continuous voice-synced visual lecture, or sketch any diagram on our dark graph pad.
             </p>
 
             <ClaudeComposer
               value={draft}
               onChange={setDraft}
               onSubmit={() => void runPrompt(draft)}
-              onOpenSketch={() => setModalMode('sketch')}
-              onOpenCamera={() => setModalMode('snap')}
+              onOpenSketch={() => setDrawerTab('draw')}
+              onOpenCamera={() => setDrawerTab('snap')}
+              animationMode={animationMode}
+              onChangeMode={setAnimationMode}
+              autoContinue={autoContinue}
+              onToggleAutoContinue={() => setAutoContinue((a) => !a)}
               disabled={busy}
               attachedPreviewUrl={pendingUploadUrl}
               onClearAttachment={() => setPendingUploadUrl(null)}
@@ -288,7 +315,7 @@ export const App: React.FC<AppProps> = ({ renderSketchModal, renderSnapModal }) 
                   key={s.label}
                   type="button"
                   className="starter-pill"
-                  onClick={() => handleStarterClick(s)}
+                  onClick={() => void runPrompt(s.prompt, { modeOverride: s.recommendedMode })}
                 >
                   {s.label}
                 </button>
@@ -298,31 +325,42 @@ export const App: React.FC<AppProps> = ({ renderSketchModal, renderSnapModal }) 
         </main>
       ) : (
         <main className="workspace-main">
-          {activeScene && (
+          {activeTimeline && (
             <section className="stage-region">
               <div className="stage-region-bar">
-                <span className="stage-region-label">Visual Stage · {activeScene.title}</span>
+                <span className="stage-region-label">
+                  Visual Theater · {activeTimeline.title}
+                </span>
                 <button
                   type="button"
                   className="ghost-btn"
                   onClick={() => setStageExpanded((e) => !e)}
                 >
-                  {stageExpanded ? 'Minimize' : 'Show Stage'}
+                  {stageExpanded ? 'Minimize' : 'Show Theater'}
                 </button>
               </div>
+
               {stageExpanded && (
-                <LivingStage
-                  scene={activeScene}
-                  companion={companion}
+                <ContinuousLessonStage
+                  spec={activeTimeline}
+                  personaId={activePersona.id}
+                  personaAccent={activePersona.accentColor}
+                  personaName={activePersona.name}
                   cutoutDataUrl={cutoutUrl}
-                  rawPhotoDataUrl={rawPhotoUrl}
-                  onSpeakStep={handleSpeakStep}
+                  voiceEnabled={voiceEnabled}
+                  autoContinue={autoContinue}
+                  hasMoreChapters={chapterMeta.hasMoreChapters}
+                  isFetchingNextChapter={isFetchingNextChapter}
+                  chapterIndex={chapterMeta.chapterIndex}
+                  onSpeakBeat={handleSpeakBeat}
+                  onStopAudio={stopSpeaking}
+                  onRequestNextChapter={() => void handleRequestNextChapter()}
                 />
               )}
             </section>
           )}
 
-          <section className="thread-region" aria-label="Conversation">
+          <section className="thread-region" aria-label="Study Notes & Explanations">
             {messages.map((m) => (
               <article key={m.id} className={`msg-row is-${m.role}`}>
                 <div className="msg-bubble">
@@ -331,16 +369,22 @@ export const App: React.FC<AppProps> = ({ renderSketchModal, renderSnapModal }) 
                       <span>{activePersona.name}</span>
                       <span>·</span>
                       <span>{m.sceneTitle}</span>
+                      {m.modeBadge && <span className="msg-mode-tag">{m.modeBadge}</span>}
                     </div>
                   )}
-                  <p>{m.text}</p>
+                  <div className="msg-prose">
+                    {m.text.split('\n\n').map((para, idx) => (
+                      <p key={idx}>{para}</p>
+                    ))}
+                  </div>
                 </div>
               </article>
             ))}
+
             {busy && (
               <article className="msg-row is-assistant">
                 <div className="msg-bubble is-thinking">
-                  Directing visual scene and explanation…
+                  Directing continuous visual beats and deep derivation…
                 </div>
               </article>
             )}
@@ -352,10 +396,14 @@ export const App: React.FC<AppProps> = ({ renderSketchModal, renderSnapModal }) 
               value={draft}
               onChange={setDraft}
               onSubmit={() => void runPrompt(draft)}
-              onOpenSketch={() => setModalMode('sketch')}
-              onOpenCamera={() => setModalMode('snap')}
+              onOpenSketch={() => setDrawerTab('draw')}
+              onOpenCamera={() => setDrawerTab('snap')}
+              animationMode={animationMode}
+              onChangeMode={setAnimationMode}
+              autoContinue={autoContinue}
+              onToggleAutoContinue={() => setAutoContinue((a) => !a)}
               disabled={busy}
-              placeholder="Ask a follow-up, switch topics (e.g. calculus, biology), or attach a sketch…"
+              placeholder="Ask a follow-up, switch topics, or attach a sketch…"
               attachedPreviewUrl={pendingUploadUrl}
               onClearAttachment={() => setPendingUploadUrl(null)}
             />
@@ -363,64 +411,18 @@ export const App: React.FC<AppProps> = ({ renderSketchModal, renderSnapModal }) 
         </main>
       )}
 
-      {modalMode === 'sketch' &&
-        (renderSketchModal ? (
-          renderSketchModal(
-            (cutout) => {
-              setModalMode('none');
-              void runPrompt(draft || 'Explain or animate my sketch', {
-                imageDataUrl: cutout.uploadJpegDataUrl,
-                cutoutPreview: cutout.neonDataUrl || cutout.rgbaDataUrl,
-              });
-            },
-            () => setModalMode('none'),
-          )
-        ) : (
-          <div className="legacy-modal" role="dialog" aria-label="Sketch">
-            <SketchPad
-              mode="page"
-              onCancel={() => setModalMode('none')}
-              onConfirm={(p) => {
-                setModalMode('none');
-                void runPrompt(p.userNote || draft || 'Explain or animate my sketch', {
-                  imageDataUrl: p.cutout.uploadJpegDataUrl,
-                  cutoutPreview: p.cutout.neonDataUrl || p.cutout.rgbaDataUrl,
-                  rawUrl: p.rawCropDataUrl,
-                });
-              }}
-            />
-          </div>
-        ))}
-
-      {modalMode === 'snap' &&
-        (renderSnapModal ? (
-          renderSnapModal(
-            (cutout, rawUrl) => {
-              setModalMode('none');
-              void runPrompt(draft || 'Explain this notebook page visually', {
-                imageDataUrl: cutout.uploadJpegDataUrl,
-                cutoutPreview: cutout.neonDataUrl || cutout.rgbaDataUrl,
-                rawUrl,
-              });
-            },
-            () => setModalMode('none'),
-          )
-        ) : (
-          <div className="legacy-modal" role="dialog" aria-label="Snap a notebook page">
-            <SnapCropper
-              mode="page"
-              onCancel={() => setModalMode('none')}
-              onConfirm={(p) => {
-                setModalMode('none');
-                void runPrompt(p.userNote || draft || 'Explain this notebook page visually', {
-                  imageDataUrl: p.cutout.uploadJpegDataUrl,
-                  cutoutPreview: p.cutout.neonDataUrl || p.cutout.rgbaDataUrl,
-                  rawUrl: p.rawCropDataUrl,
-                });
-              }}
-            />
-          </div>
-        ))}
+      {drawerTab !== 'closed' && (
+        <SnapDrawDrawer
+          initialTab={drawerTab}
+          onClose={() => setDrawerTab('closed')}
+          onAttachImage={(dataUrl, defaultPrompt) => {
+            setDrawerTab('closed');
+            void runPrompt(draft.trim() || defaultPrompt || 'Explain my sketch visually', {
+              imageDataUrl: dataUrl,
+            });
+          }}
+        />
+      )}
     </div>
   );
 };

@@ -1,10 +1,6 @@
 import { POST as directScene } from './direct-scene.js';
 
-/**
- * Unified brain: chat turns now route directly through the visual director
- * so asking "teach me calculus" or "explain mitosis" updates the Living Stage
- * instead of freezing the previous equation on screen.
- */
+/** Unified brain: chat turns route through the visual director. */
 export async function POST(req: Request): Promise<Response> {
   return directScene(req);
 }

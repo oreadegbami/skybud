@@ -7,20 +7,21 @@ import {
   type LivingScene,
   type SceneIntent,
 } from '../core/schema';
-import { trySolveMathOffline } from '../core/mathSolver';
-import { buildStoryVignette } from '../core/storyBuilder';
+import {
+  AnimationTimelineSpecSchema,
+  buildLocalContinuousLesson,
+  type AnimationMode,
+  type AnimationTimelineSpec,
+  type ContinuousChapterMetadata,
+} from '../anim';
 
-const DIRECT_TIMEOUT_MS = 25_000;
+const DIRECT_TIMEOUT_MS = 28_000;
 const SHORT_TIMEOUT_MS = 15_000;
 
 let sharedAudioCtx: AudioContext | null = null;
 let activeAudioSource: AudioBufferSourceNode | null = null;
 let activeSpeakAbort: AbortController | null = null;
 
-/**
- * Must be invoked synchronously inside a user tap handler so mobile browsers
- * unlock Web Audio before awaiting network calls.
- */
 export function primeAudioContext(): void {
   if (typeof window === 'undefined') return;
   const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -52,6 +53,8 @@ export function stopSpeaking(): void {
 export interface DirectSceneRequest {
   userNote?: string;
   imageDataUrl?: string;
+  animationMode?: AnimationMode;
+  chapterIndex?: number;
   history?: Array<{ role: string; text: string }>;
   memories?: string[];
   persona?: PersonaProfile;
@@ -61,57 +64,36 @@ export interface DirectSceneRequest {
 
 export interface DirectSceneResponse {
   scene: LivingScene;
+  timeline: AnimationTimelineSpec;
+  deepExplanation: string;
   replyText: string;
+  chapterMeta: ContinuousChapterMetadata;
   usedFallback: boolean;
   source: 'online' | 'offline';
   model: string;
 }
 
-function localVisualFallback(req: DirectSceneRequest): DirectSceneResponse {
-  const note = (req.userNote || '').trim();
-  if (note) {
-    const math = trySolveMathOffline(note);
-    if (math) {
-      return {
-        scene: math.scene,
-        replyText: math.answerText,
-        usedFallback: false,
-        source: 'offline',
-        model: 'offline-math',
-      };
-    }
-    if (req.intentHint === 'story_scene' || /\b(story|doodle|friends|rain|heart|love)\b/i.test(note)) {
-      const story = buildStoryVignette(note);
-      const speak = story.steps.find((s) => s.op === 'speak');
-      return {
-        scene: story,
-        replyText: speak && speak.op === 'speak' ? speak.text : story.memorySummary,
-        usedFallback: false,
-        source: 'offline',
-        model: 'offline-story',
-      };
-    }
-  }
+function buildLocalFallbackResponse(req: DirectSceneRequest): DirectSceneResponse {
+  const mode: AnimationMode = req.animationMode ?? 'ultra';
+  const prompt = (req.userNote || req.activeSceneTitle || 'Visual Concept Breakdown').trim();
+  const local = buildLocalContinuousLesson(prompt, mode);
+  const { scene } = parseLivingScene(null, req.intentHint ?? 'explainer');
 
-  const parsed = parseLivingScene(null, req.intentHint ?? 'explainer');
   return {
-    scene: parsed.scene,
-    replyText:
-      note
-        ? `Offline right now — try a math or calculus prompt like "differentiate 3x^2 + 2x" or reconnect for full visual explanations of "${note.slice(0, 60)}".`
-        : 'Offline fallback active — sketch an equation or reconnect for full visual analysis.',
-    usedFallback: true,
+    scene,
+    timeline: local.spec,
+    deepExplanation: local.deepExplanation,
+    replyText: local.deepExplanation,
+    chapterMeta: local.chapterMeta,
+    usedFallback: false,
     source: 'offline',
-    model: 'offline-fallback',
+    model: 'local-anim-engine',
   };
 }
 
-/**
- * Unified brain call: EVERY prompt (with or without a sketch) flows here so
- * questions like "teach me calculus" or "explain a cell diagram" generate live
- * visual scenes instead of freezing the previous stage.
- */
 export async function directScene(req: DirectSceneRequest): Promise<DirectSceneResponse> {
+  const mode: AnimationMode = req.animationMode ?? 'ultra';
+  const chapterIndex = req.chapterIndex ?? 1;
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), DIRECT_TIMEOUT_MS);
 
@@ -123,6 +105,8 @@ export async function directScene(req: DirectSceneRequest): Promise<DirectSceneR
       body: JSON.stringify({
         userNote: req.userNote,
         imageDataUrl: req.imageDataUrl,
+        animationMode: mode,
+        chapterIndex,
         history: req.history?.slice(-6),
         memories: req.memories?.slice(-4),
         persona: req.persona
@@ -138,47 +122,48 @@ export async function directScene(req: DirectSceneRequest): Promise<DirectSceneR
     });
 
     if (!res.ok) {
-      return localVisualFallback(req);
+      return buildLocalFallbackResponse(req);
     }
 
     const data = (await res.json()) as {
       scene?: unknown;
+      timeline?: unknown;
+      deepExplanation?: string;
       replyText?: string;
+      hasMoreChapters?: boolean;
+      nextChapterPrompt?: string;
       usedFallback?: boolean;
       model?: string;
     };
 
-    const parsed = parseLivingScene(data.scene, req.intentHint ?? 'explainer');
-    const isFallback = Boolean(data.usedFallback) || parsed.usedFallback;
-
-    // If online director degraded to generic fallback, prefer our smart offline calculus/algebra/story engine!
-    if (isFallback && req.userNote) {
-      const smartOffline = trySolveMathOffline(req.userNote);
-      if (smartOffline) {
-        return {
-          scene: smartOffline.scene,
-          replyText: smartOffline.answerText,
-          usedFallback: false,
-          source: 'offline',
-          model: 'offline-math',
-        };
-      }
+    const parsedTimeline = AnimationTimelineSpecSchema.safeParse(data.timeline);
+    if (data.usedFallback || !parsedTimeline.success) {
+      return buildLocalFallbackResponse(req);
     }
 
-    const speakStep = parsed.scene.steps.find((s) => s.op === 'speak');
-    const replyText =
+    const { scene } = parseLivingScene(data.scene, req.intentHint ?? 'explainer');
+    const deepExplanation =
+      (typeof data.deepExplanation === 'string' && data.deepExplanation.trim()) ||
       (typeof data.replyText === 'string' && data.replyText.trim()) ||
-      (speakStep && speakStep.op === 'speak' ? speakStep.text : parsed.scene.memorySummary);
+      parsedTimeline.data.beats.map((b) => b.speechText).filter(Boolean).join(' ');
 
     return {
-      scene: parsed.scene,
-      replyText,
-      usedFallback: isFallback,
-      source: isFallback ? 'offline' : 'online',
-      model: data.model || (isFallback ? 'fallback' : 'gemini'),
+      scene,
+      timeline: parsedTimeline.data,
+      deepExplanation,
+      replyText: deepExplanation,
+      chapterMeta: {
+        chapterIndex,
+        chapterTitle: parsedTimeline.data.title,
+        hasMoreChapters: Boolean(data.hasMoreChapters) && chapterIndex < 3,
+        nextChapterPrompt: data.nextChapterPrompt,
+      },
+      usedFallback: false,
+      source: 'online',
+      model: data.model || 'gemini-2.5-flash',
     };
   } catch {
-    return localVisualFallback(req);
+    return buildLocalFallbackResponse(req);
   } finally {
     window.clearTimeout(timer);
   }
@@ -214,7 +199,11 @@ export async function rigCharacter(
   }
 }
 
-export async function speakCompanion(text: string, voiceName = 'Puck'): Promise<void> {
+export async function speakCompanion(
+  text: string,
+  voiceName = 'Puck',
+  onAudioReady?: (ctx: AudioContext, node: AudioNode) => void,
+): Promise<void> {
   const cleanText = text.trim().slice(0, 420);
   if (!cleanText) return;
   stopSpeaking();
@@ -247,13 +236,14 @@ export async function speakCompanion(text: string, voiceName = 'Puck'): Promise<
     const src = sharedAudioCtx.createBufferSource();
     src.buffer = audioBuf;
     src.connect(sharedAudioCtx.destination);
+    onAudioReady?.(sharedAudioCtx, src);
     activeAudioSource = src;
     src.start(0);
   } catch {
     if (controller.signal.aborted) return;
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       const utter = new SpeechSynthesisUtterance(cleanText);
-      utter.rate = 1.03;
+      utter.rate = 1.04;
       window.speechSynthesis.speak(utter);
     }
   } finally {

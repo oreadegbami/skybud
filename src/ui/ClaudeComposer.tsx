@@ -1,4 +1,5 @@
 import React, { useRef } from 'react';
+import { ANIMATION_TIERS, type AnimationMode } from '../anim';
 
 export interface ClaudeComposerProps {
   value: string;
@@ -6,22 +7,28 @@ export interface ClaudeComposerProps {
   onSubmit: () => void;
   onOpenSketch: () => void;
   onOpenCamera: () => void;
+  animationMode: AnimationMode;
+  onChangeMode: (mode: AnimationMode) => void;
+  autoContinue: boolean;
+  onToggleAutoContinue: () => void;
   disabled?: boolean;
   placeholder?: string;
   attachedPreviewUrl?: string | null;
   onClearAttachment?: () => void;
 }
 
-/**
- * Warm, quiet Claude-inspired universal composer pill.
- * Replaces rigid mode tabs / category buttons with one natural entry point.
- */
+const MODES: AnimationMode[] = ['plus', 'pro', 'ultra'];
+
 export const ClaudeComposer: React.FC<ClaudeComposerProps> = ({
   value,
   onChange,
   onSubmit,
   onOpenSketch,
   onOpenCamera,
+  animationMode,
+  onChangeMode,
+  autoContinue,
+  onToggleAutoContinue,
   disabled = false,
   placeholder = 'Ask anything, explain any diagram, or sketch on paper…',
   attachedPreviewUrl,
@@ -75,9 +82,9 @@ export const ClaudeComposer: React.FC<ClaudeComposerProps> = ({
             className="tool-chip"
             onClick={onOpenSketch}
             disabled={disabled}
-            title="Draw on expandable notebook pad"
+            title="Draw on obsidian graph pad"
           >
-            <span className="tool-icon" aria-hidden="true">✎</span>
+            <span aria-hidden="true">✎</span>
             <span>Draw</span>
           </button>
           <button
@@ -85,10 +92,37 @@ export const ClaudeComposer: React.FC<ClaudeComposerProps> = ({
             className="tool-chip"
             onClick={onOpenCamera}
             disabled={disabled}
-            title="Snap or upload any real notebook photo or diagram"
+            title="Snap or upload any real notebook photo"
           >
-            <span className="tool-icon" aria-hidden="true">◎</span>
-            <span>Snap / Upload</span>
+            <span aria-hidden="true">◎</span>
+            <span>Snap</span>
+          </button>
+
+          <div className="mode-pill-strip" role="group" aria-label="Animation tier">
+            {MODES.map((m) => {
+              const tier = ANIMATION_TIERS[m];
+              const active = animationMode === m;
+              return (
+                <button
+                  key={m}
+                  type="button"
+                  className={`mode-mini-pill ${active ? 'is-selected' : ''}`}
+                  onClick={() => onChangeMode(m)}
+                  title={`${tier.label}: ${tier.subtitle} (${tier.creditCost} cr)`}
+                >
+                  {tier.label} · {tier.creditCost}cr
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            className={`tool-chip ${autoContinue ? 'is-active-chip' : ''}`}
+            onClick={onToggleAutoContinue}
+            title="Automatically chain multi-chapter animations & voice explanations"
+          >
+            <span>{autoContinue ? '∞ Continuous' : '1-Part'}</span>
           </button>
         </div>
 

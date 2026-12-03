@@ -5,6 +5,7 @@ export interface PersonaPickerProps {
   personas: PersonaProfile[];
   active: PersonaProfile;
   voiceEnabled: boolean;
+  credits: number;
   onSelect: (persona: PersonaProfile) => void;
   onToggleVoice: () => void;
 }
@@ -13,6 +14,7 @@ export const PersonaPicker: React.FC<PersonaPickerProps> = ({
   personas,
   active,
   voiceEnabled,
+  credits,
   onSelect,
   onToggleVoice,
 }) => {
@@ -20,11 +22,15 @@ export const PersonaPicker: React.FC<PersonaPickerProps> = ({
 
   return (
     <div className="persona-header-controls">
+      <span className="credit-pill" title="Available animation credits">
+        {credits} cr
+      </span>
+
       <button
         type="button"
         className={`header-pill ${voiceEnabled ? 'is-active' : ''}`}
         onClick={onToggleVoice}
-        title={voiceEnabled ? 'Mute voice narration' : 'Enable voice narration'}
+        title={voiceEnabled ? 'Mute voice lecture' : 'Enable voice lecture'}
       >
         {voiceEnabled ? 'Voice on' : 'Muted'}
       </button>
@@ -38,7 +44,7 @@ export const PersonaPicker: React.FC<PersonaPickerProps> = ({
         >
           <span className="persona-dot" style={{ backgroundColor: active.accentColor }} />
           <span>{active.name}</span>
-          <span className="chevron" aria-hidden="true">▾</span>
+          <span aria-hidden="true">▾</span>
         </button>
 
         {open && (

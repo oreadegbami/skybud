@@ -19,3 +19,5 @@ export * from './creditMeter';
 export * from './showcaseSpecs';
 export * from './UnifiedAnimationStage';
 export * from './AnimationLab';
+export * from './continuousDirector';
+export * from './ContinuousLessonStage';
