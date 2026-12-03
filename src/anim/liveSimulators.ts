@@ -1,5 +1,5 @@
-import { clampNum } from './camera';
-import type { SimPresetId } from './types';
+import { clampNum } from './camera.js';
+import type { SimPresetId } from './types.js';
 
 export type ActiveSimPreset = Exclude<SimPresetId, 'none'>;
 

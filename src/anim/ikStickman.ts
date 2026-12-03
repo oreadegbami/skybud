@@ -1,6 +1,6 @@
-import type { SafeViewport } from './camera';
-import type { ActorPhysicsAnchor } from './tokenPhysics';
-import { clamp01 } from './easing';
+import type { SafeViewport } from './camera.js';
+import type { ActorPhysicsAnchor } from './tokenPhysics.js';
+import { clamp01 } from './easing.js';
 
 export interface Vec2 {
   x: number;

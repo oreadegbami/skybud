@@ -5,9 +5,9 @@ import {
   type TokenActorAction,
   type TokenKind,
   type TokenSpec,
-} from './types';
-import { clampNum } from './camera';
-import { clamp01, easeInOutCubic, easeOutBack, easeOutCubic, lerp } from './easing';
+} from './types.js';
+import { clampNum } from './camera.js';
+import { clamp01, easeInOutCubic, easeOutBack, easeOutCubic, lerp } from './easing.js';
 
 export interface TokenRenderState extends TokenSpec {
   rotationRad: number;

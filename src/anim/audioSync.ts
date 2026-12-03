@@ -1,5 +1,5 @@
-import { clampNum } from './camera';
-import type { AnimationTimelineSpec, TimelineBeat } from './types';
+import { clampNum } from './camera.js';
+import type { AnimationTimelineSpec, TimelineBeat } from './types.js';
 
 /**
  * Estimates natural spoken narration duration (ms) from word count so

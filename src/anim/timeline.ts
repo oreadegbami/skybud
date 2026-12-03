@@ -9,13 +9,13 @@ import {
   type PuppetCue,
   type TimelineBeat,
   type WhiteboardElement,
-} from './types';
-import { clampNum } from './camera';
+} from './types.js';
+import { clampNum } from './camera.js';
 import {
   evaluateTokenWorldAt,
   type ActorPhysicsAnchor,
   type TokenRenderState,
-} from './tokenPhysics';
+} from './tokenPhysics.js';
 
 export interface EvaluatedTimelineFrame {
   timeMs: number;

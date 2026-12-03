@@ -1,6 +1,6 @@
-import type { SafeViewport } from './camera';
-import type { EvaluatedTimelineFrame } from './timeline';
-import type { WhiteboardElement } from './types';
+import type { SafeViewport } from './camera.js';
+import type { EvaluatedTimelineFrame } from './timeline.js';
+import type { WhiteboardElement } from './types.js';
 import {
   clamp01,
   computeArrowLabelLayout,
@@ -10,7 +10,7 @@ import {
   easeOutCubic,
   lerp,
   type RectBox,
-} from './easing';
+} from './easing.js';
 
 function drawRoundedRect(
   ctx: CanvasRenderingContext2D,

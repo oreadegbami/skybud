@@ -1,7 +1,7 @@
-import type { SafeViewport } from './camera';
-import type { EvaluatedTimelineFrame } from './timeline';
-import type { NormPoint, OverlayCue } from './types';
-import { clamp01, easeOutBack, easeOutCubic } from './easing';
+import type { SafeViewport } from './camera.js';
+import type { EvaluatedTimelineFrame } from './timeline.js';
+import type { NormPoint, OverlayCue } from './types.js';
+import { clamp01, easeOutBack, easeOutCubic } from './easing.js';
 
 function drawRoundedRect(
   ctx: CanvasRenderingContext2D,

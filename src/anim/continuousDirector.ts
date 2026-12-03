@@ -1,6 +1,6 @@
-import { retimeSpecToAudioDurations } from './audioSync';
-import { buildShowcaseSpec } from './showcaseSpecs';
-import { tokenizeExpression } from './tokenPhysics';
+import { retimeSpecToAudioDurations } from './audioSync.js';
+import { buildShowcaseSpec } from './showcaseSpecs.js';
+import { tokenizeExpression } from './tokenPhysics.js';
 import {
   ANIMATION_TIERS,
   buildTimelineSpec,
@@ -8,7 +8,7 @@ import {
   type AnimationTimelineSpec,
   type RawBeatInput,
   type SimPresetId,
-} from './types';
+} from './types.js';
 
 export interface ContinuousChapterMetadata {
   chapterIndex: number;

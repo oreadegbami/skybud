@@ -1,6 +1,6 @@
-import type { SafeViewport } from './camera';
-import type { NormPoint, PuppetCue } from './types';
-import { clamp01, easeOutBack } from './easing';
+import type { SafeViewport } from './camera.js';
+import type { NormPoint, PuppetCue } from './types.js';
+import { clamp01, easeOutBack } from './easing.js';
 
 export type MouthShape = 'closed' | 'small_o' | 'wide_ah' | 'smile' | 'flat_line' | 'shocked_o';
 

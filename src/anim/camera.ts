@@ -1,4 +1,4 @@
-import type { CameraKeyframe, NormBox } from './types';
+import type { CameraKeyframe, NormBox } from './types.js';
 
 export interface CameraRigState {
   zoom: number;

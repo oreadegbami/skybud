@@ -1,4 +1,4 @@
-import { ANIMATION_TIERS, type AnimationMode, type AnimationTierSpec } from './types';
+import { ANIMATION_TIERS, type AnimationMode, type AnimationTierSpec } from './types.js';
 
 export interface CreditTransaction {
   id: string;

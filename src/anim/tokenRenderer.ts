@@ -1,5 +1,5 @@
-import type { SafeViewport } from './camera';
-import type { TokenRenderState } from './tokenPhysics';
+import type { SafeViewport } from './camera.js';
+import type { TokenRenderState } from './tokenPhysics.js';
 
 /**
  * Renders individual physical math/science tokens (`1`, `+`, `2x`, `=`, `d/dx`)

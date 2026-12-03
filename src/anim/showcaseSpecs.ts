@@ -1,11 +1,11 @@
-import { retimeSpecToAudioDurations } from './audioSync';
-import { tokenizeExpression } from './tokenPhysics';
+import { retimeSpecToAudioDurations } from './audioSync.js';
+import { tokenizeExpression } from './tokenPhysics.js';
 import {
   buildTimelineSpec,
   type AnimationMode,
   type AnimationTimelineSpec,
   type NormPoint,
-} from './types';
+} from './types.js';
 
 export type ShowcaseTopicId = 'calculus' | 'neurochemistry' | 'rlc_algebra';
 
