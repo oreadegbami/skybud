@@ -1,293 +1,428 @@
-import { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BUILTIN_PERSONAS, getPersonaById, type PersonaProfile } from './core/personas';
+import { resolveNextScene, type CharacterRig, type InkCutout, type LivingScene } from './core/schema';
+import { SAMPLE_FIXTURES } from './core/sampleFixtures';
 import {
-  defaultStickmanRig,
-  resolveNextScene,
-  type CharacterRig,
-  type InkCutout,
-  type LivingScene,
-  type NotebookPage,
-  type SceneIntent,
-  type VisualAction,
-} from './core/schema';
-import { SAMPLE_FIXTURES, type SampleFixture } from './core/sampleFixtures';
-import { BUILTIN_PERSONAS, type PersonaProfile } from './core/personas';
-import {
+  addMemory,
   getLatestCompanion,
   getRecentMemories,
-  listNotebookPages,
-  saveCompanion,
-  saveNotebookPage,
+  listCustomPersonas,
+  loadSettings,
+  saveSettings,
 } from './db/notebookStore';
-import { directLivingScene, primeAudioContext, rigCharacter } from './ai/client';
-import { SnapCropper } from './ui/SnapCropper';
+import { directScene, primeAudioContext, speakCompanion, stopSpeaking } from './ai/client';
 import { LivingStage } from './stage/LivingStage';
+import { ClaudeComposer } from './ui/ClaudeComposer';
+import { PersonaPicker } from './ui/PersonaPicker';
+import { SketchPad } from './ui/SketchPad';
+import { SnapCropper } from './ui/SnapCropper';
 
-type View = 'shelf' | 'snap_companion' | 'snap_page' | 'stage';
+interface ThreadMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  sceneTitle?: string;
+  source?: 'online' | 'offline';
+}
 
-export function App() {
-  const [view, setView] = useState<View>('shelf');
-  const [online, setOnline] = useState(false);
-  const [aiAvailable, setAiAvailable] = useState(false);
+interface QuickStarter {
+  label: string;
+  prompt: string;
+  fixtureId?: string;
+}
 
-  // Start offline; only enable Online AI when the server reports a configured key.
-  useEffect(() => {
-    let cancelled = false;
-    fetch('/api/health', { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((j: { ai?: boolean } | null) => {
-        if (cancelled) return;
-        const ok = Boolean(j && j.ai);
-        setAiAvailable(ok);
-        setOnline(ok);
-      })
-      .catch(() => {
-        if (!cancelled) setAiAvailable(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-  const [busyMsg, setBusyMsg] = useState('');
-  const [companion, setCompanion] = useState<CharacterRig>(() =>
-    defaultStickmanRig(SAMPLE_FIXTURES[0].cutoutSvgDataUrl, 'Sky'),
+const STARTERS: QuickStarter[] = [
+  { label: 'Teach me calculus visually', prompt: 'Teach me calculus visually — show slope, tangent line, and power rule on f(x) = x^2' },
+  { label: 'Explain how a cell makes ATP', prompt: 'Explain a biology cell diagram showing how mitochondria generate ATP with animated flow' },
+  { label: 'Solve 2x + 4 = 8 step-by-step', prompt: 'Solve 2x + 4 = 8' },
+  { label: 'Animate two drawn friends', prompt: 'Two friends holding hands in soft rain', fixtureId: 'sample_two_friends' },
+];
+
+export interface AppProps {
+  /**
+   * Optional modal hooks so Hark can wire Olamide's existing SketchPad & SnapCropper
+   * directly into the Claude composer's "Draw" and "Snap / Upload" buttons.
+   */
+  renderSketchModal?: (onComplete: (cutout: InkCutout) => void, onClose: () => void) => React.ReactNode;
+  renderSnapModal?: (onComplete: (cutout: InkCutout, rawUrl?: string) => void, onClose: () => void) => React.ReactNode;
+}
+
+export const App: React.FC<AppProps> = ({ renderSketchModal, renderSnapModal }) => {
+  const [customPersonas, setCustomPersonas] = useState<PersonaProfile[]>([]);
+  const [personaId, setPersonaId] = useState<string>('sky');
+  const [voiceEnabled, setVoiceEnabled] = useState<boolean>(true);
+  const [companion, setCompanion] = useState<CharacterRig | null>(null);
+
+  const [activeScene, setActiveScene] = useState<LivingScene | null>(null);
+  const [cutoutUrl, setCutoutUrl] = useState<string | undefined>(undefined);
+  const [rawPhotoUrl, setRawPhotoUrl] = useState<string | undefined>(undefined);
+  const [pendingUploadUrl, setPendingUploadUrl] = useState<string | null>(null);
+  const [stageExpanded, setStageExpanded] = useState<boolean>(true);
+
+  const [messages, setMessages] = useState<ThreadMessage[]>([]);
+  const [draft, setDraft] = useState<string>('');
+  const [busy, setBusy] = useState<boolean>(false);
+  const [statusLabel, setStatusLabel] = useState<'ready' | 'online' | 'offline'>('ready');
+  const [modalMode, setModalMode] = useState<'none' | 'sketch' | 'snap'>('none');
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const threadEndRef = useRef<HTMLDivElement | null>(null);
+
+  const allPersonas = useMemo(
+    () => [...BUILTIN_PERSONAS, ...customPersonas],
+    [customPersonas],
   );
-  const [personaId, setPersonaId] = useState<string>(BUILTIN_PERSONAS[0].id);
-  const persona: PersonaProfile = BUILTIN_PERSONAS.find((p) => p.id === personaId) ?? BUILTIN_PERSONAS[0];
-  const [pages, setPages] = useState<NotebookPage[]>([]);
-  const [memories, setMemories] = useState<string[]>([]);
-  const [active, setActive] = useState<{
-    scene: LivingScene;
-    rawPhotoUrl: string;
-    cutoutUrl: string;
-  } | null>(null);
-
-  const refreshStore = async () => {
-    const [comp, savedPages, mems] = await Promise.all([
-      getLatestCompanion(),
-      listNotebookPages(),
-      getRecentMemories(6),
-    ]);
-    if (comp) setCompanion(comp);
-    setPages(savedPages);
-    setMemories(mems);
-  };
+  const activePersona = useMemo(
+    () => getPersonaById(personaId, customPersonas),
+    [personaId, customPersonas],
+  );
 
   useEffect(() => {
-    void refreshStore();
+    void (async () => {
+      const [settings, customs, rig] = await Promise.all([
+        loadSettings(),
+        listCustomPersonas(),
+        getLatestCompanion(),
+      ]);
+      setCustomPersonas(customs);
+      setPersonaId(settings.personaId);
+      setVoiceEnabled(settings.voiceEnabled);
+      if (rig) setCompanion(rig);
+    })();
   }, []);
 
-  const applySceneTransition = (
-    incoming: LivingScene | null,
-    rawPhotoUrl: string,
-    cutoutUrl: string,
-    actionOverride?: VisualAction,
+  useEffect(() => {
+    threadEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages, busy]);
+
+  const handleSpeakStep = useCallback(
+    (text: string) => {
+      if (!voiceEnabled) return;
+      void speakCompanion(text, activePersona.voiceName);
+    },
+    [voiceEnabled, activePersona.voiceName],
+  );
+
+  const handleSelectPersona = (p: PersonaProfile) => {
+    setPersonaId(p.id);
+    void saveSettings(p.id, voiceEnabled);
+  };
+
+  const handleToggleVoice = () => {
+    const next = !voiceEnabled;
+    if (!next) stopSpeaking();
+    setVoiceEnabled(next);
+    void saveSettings(personaId, next);
+  };
+
+  const runPrompt = async (
+    textInput: string,
+    opts?: { imageDataUrl?: string; cutoutPreview?: string; rawUrl?: string },
   ) => {
-    const currentScene = active?.scene ?? null;
-    const resolved = resolveNextScene(currentScene, incoming, actionOverride ?? incoming?.visualAction);
-    if (!resolved) {
-      setActive(null);
-      setView('shelf');
-      return;
-    }
-    if (active && resolved === active.scene) {
-      setView('stage');
-      return;
-    }
-    setActive({ scene: resolved, rawPhotoUrl, cutoutUrl });
-    setView('stage');
-  };
+    const cleanText = textInput.trim();
+    const imageToSend = opts?.imageDataUrl ?? pendingUploadUrl ?? undefined;
+    if (!cleanText && !imageToSend) return;
 
-  const openSample = (fx: SampleFixture) => {
     primeAudioContext();
-    if (fx.intent === 'character') {
-      const rig = defaultStickmanRig(fx.cutoutSvgDataUrl, 'Sky');
-      setCompanion(rig);
-      void saveCompanion(rig);
+    stopSpeaking();
+    setBusy(true);
+    setDraft('');
+    setPendingUploadUrl(null);
+
+    const userMsg: ThreadMessage = {
+      id: `u_${Date.now()}`,
+      role: 'user',
+      text: cleanText || 'Explain this notebook sketch visually.',
+    };
+    setMessages((prev) => [...prev, userMsg]);
+
+    try {
+      const memories = await getRecentMemories(4);
+      const history = messages.slice(-6).map((m) => ({ role: m.role, text: m.text }));
+
+      const res = await directScene({
+        userNote: cleanText || undefined,
+        imageDataUrl: imageToSend,
+        history,
+        memories,
+        persona: activePersona,
+        activeSceneTitle: activeScene?.title,
+      });
+
+      const nextScene = resolveNextScene(activeScene, res.scene, res.scene.visualAction ?? 'replace');
+      setActiveScene(nextScene);
+      setStageExpanded(true);
+      setStatusLabel(res.source);
+
+      if (opts?.cutoutPreview) setCutoutUrl(opts.cutoutPreview);
+      else if (!imageToSend) setCutoutUrl(undefined);
+
+      if (opts?.rawUrl) setRawPhotoUrl(opts.rawUrl);
+      else if (!imageToSend) setRawPhotoUrl(undefined);
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `a_${Date.now()}`,
+          role: 'assistant',
+          text: res.replyText,
+          sceneTitle: nextScene?.title,
+          source: res.source,
+        },
+      ]);
+
+      if (nextScene) {
+        void addMemory(`page_${Date.now()}`, nextScene.memorySummary, nextScene.intent);
+      }
+      if (voiceEnabled && res.replyText) {
+        void speakCompanion(res.replyText, activePersona.voiceName);
+      }
+    } finally {
+      setBusy(false);
     }
-    applySceneTransition(fx.scene, fx.paperSvgDataUrl, fx.cutoutSvgDataUrl, 'replace');
   };
 
-  const handleConfirmSnap = async (payload: {
-    rawCropDataUrl: string;
-    cutout: InkCutout;
-    intent: SceneIntent;
-    userNote: string;
-  }) => {
-    setBusyMsg(view === 'snap_companion' ? 'Waking up your hand-drawn friend…' : 'Bringing your notebook page to life…');
-    try {
-      if (view === 'snap_companion') {
-        const name = payload.userNote || 'Sky';
-        const { rig } = await rigCharacter(payload.cutout, name, online);
-        setCompanion(rig);
-        await saveCompanion(rig);
-        const wakeScene: LivingScene = {
-          version: 1,
-          intent: 'character',
-          visualAction: 'replace',
-          title: `${rig.name} Wakes Up`,
-          objects: [{ id: 'self', label: rig.name, bbox: [0.2, 0.15, 0.6, 0.7], role: 'character' }],
-          steps: [
-            { op: 'emote', mood: 'hype', durationMs: 900 },
-            { op: 'speak', text: rig.personality.greeting },
-          ],
-          simulation: 'none',
-          memorySummary: `Created hand-drawn companion ${rig.name}.`,
-        };
-        applySceneTransition(wakeScene, payload.rawCropDataUrl, payload.cutout.neonDataUrl);
+  const handleStarterClick = (starter: QuickStarter) => {
+    primeAudioContext();
+    if (starter.fixtureId) {
+      const fx = SAMPLE_FIXTURES.find((f) => f.id === starter.fixtureId);
+      if (fx) {
+        setActiveScene(fx.scene);
+        setCutoutUrl(fx.cutoutSvgDataUrl);
+        setRawPhotoUrl(fx.paperSvgDataUrl);
+        setStageExpanded(true);
+        const speak = fx.scene.steps.find((s) => s.op === 'speak');
+        const reply = speak && speak.op === 'speak' ? speak.text : fx.scene.memorySummary;
+        setMessages((prev) => [
+          ...prev,
+          { id: `u_${Date.now()}`, role: 'user', text: starter.label },
+          { id: `a_${Date.now() + 1}`, role: 'assistant', text: reply, sceneTitle: fx.scene.title, source: 'offline' },
+        ]);
         return;
       }
-
-      const { scene } = await directLivingScene({
-        cutout: payload.cutout,
-        hintIntent: payload.intent,
-        userNote: payload.userNote,
-        memories,
-        companionName: companion.name,
-        online,
-        persona: {
-          name: persona.name,
-          directive: persona.directive,
-          speakingStyle: persona.speakingStyle,
-        },
-        activeSceneTitle: active?.scene.title,
-      });
-
-      const page: NotebookPage = {
-        id: `pg_${Date.now().toString(36)}`,
-        title: scene.title,
-        intent: scene.intent,
-        rawPhotoDataUrl: payload.rawCropDataUrl,
-        cutoutDataUrl: payload.cutout.neonDataUrl,
-        scene,
-        createdAt: Date.now(),
-      };
-      await saveNotebookPage(page);
-      await refreshStore();
-      applySceneTransition(scene, payload.rawCropDataUrl, payload.cutout.neonDataUrl);
-    } finally {
-      setBusyMsg('');
     }
+    void runPrompt(starter.prompt);
   };
 
+  const handleDirectFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setPendingUploadUrl(reader.result);
+        setRawPhotoUrl(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const handleNewThread = () => {
+    stopSpeaking();
+    setActiveScene(null);
+    setCutoutUrl(undefined);
+    setRawPhotoUrl(undefined);
+    setPendingUploadUrl(null);
+    setMessages([]);
+    setDraft('');
+  };
+
+  const isHome = messages.length === 0 && !activeScene;
+
   return (
-    <div className="app">
-      <header className="topbar">
-        <button className="brand" onClick={() => setView('shelf')}>
-          <span className="dot" />
-          <strong>SKY</strong>BUD <small>v1.1</small>
+    <div className="app-shell">
+      <header className="top-bar">
+        <button type="button" className="brand-btn" onClick={handleNewThread}>
+          <span className="brand-mark" aria-hidden="true">✦</span>
+          <span className="brand-name">SkyBud</span>
+          <span className="brand-version">v1.2</span>
         </button>
-        <button
-          className={`mode-pill ${online ? 'on' : 'off'}`}
-          onClick={() => aiAvailable && setOnline((v) => !v)}
-          disabled={!aiAvailable}
-          title={aiAvailable ? 'Toggle Online Gemini Mode vs Local Offline Engine' : 'Online AI not configured on this deployment, running the Local Offline Engine'}
-        >
-          {online ? '● Online AI' : '○ Offline Mode'}
-        </button>
+
+        <div className="top-bar-right">
+          {statusLabel !== 'ready' && (
+            <span className={`status-badge is-${statusLabel}`}>
+              {statusLabel === 'online' ? 'Live AI' : 'Local Engine'}
+            </span>
+          )}
+          <PersonaPicker
+            personas={allPersonas}
+            active={activePersona}
+            voiceEnabled={voiceEnabled}
+            onSelect={handleSelectPersona}
+            onToggleVoice={handleToggleVoice}
+          />
+        </div>
       </header>
 
-      {busyMsg && (
-        <div className="busy-banner" role="status">
-          {busyMsg}
-        </div>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        className="sr-only"
+        onChange={handleDirectFileUpload}
+      />
+
+      {isHome ? (
+        <main className="home-canvas">
+          <div className="home-center">
+            <h1 className="editorial-greeting">What are we exploring today?</h1>
+            <p className="editorial-sub">
+              Ask any question, solve calculus or algebra visually, or attach a sketch of any diagram to watch it come alive.
+            </p>
+
+            <ClaudeComposer
+              value={draft}
+              onChange={setDraft}
+              onSubmit={() => void runPrompt(draft)}
+              onOpenSketch={() => setModalMode('sketch')}
+              onOpenCamera={() => setModalMode('snap')}
+              disabled={busy}
+              attachedPreviewUrl={pendingUploadUrl}
+              onClearAttachment={() => setPendingUploadUrl(null)}
+            />
+
+            <div className="starter-pills" aria-label="Example prompts">
+              {STARTERS.map((s) => (
+                <button
+                  key={s.label}
+                  type="button"
+                  className="starter-pill"
+                  onClick={() => handleStarterClick(s)}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </main>
+      ) : (
+        <main className="workspace-main">
+          {activeScene && (
+            <section className="stage-region">
+              <div className="stage-region-bar">
+                <span className="stage-region-label">Visual Stage · {activeScene.title}</span>
+                <button
+                  type="button"
+                  className="ghost-btn"
+                  onClick={() => setStageExpanded((e) => !e)}
+                >
+                  {stageExpanded ? 'Minimize' : 'Show Stage'}
+                </button>
+              </div>
+              {stageExpanded && (
+                <LivingStage
+                  scene={activeScene}
+                  companion={companion}
+                  cutoutDataUrl={cutoutUrl}
+                  rawPhotoDataUrl={rawPhotoUrl}
+                  onSpeakStep={handleSpeakStep}
+                />
+              )}
+            </section>
+          )}
+
+          <section className="thread-region" aria-label="Conversation">
+            {messages.map((m) => (
+              <article key={m.id} className={`msg-row is-${m.role}`}>
+                <div className="msg-bubble">
+                  {m.role === 'assistant' && m.sceneTitle && (
+                    <div className="msg-meta">
+                      <span>{activePersona.name}</span>
+                      <span>·</span>
+                      <span>{m.sceneTitle}</span>
+                    </div>
+                  )}
+                  <p>{m.text}</p>
+                </div>
+              </article>
+            ))}
+            {busy && (
+              <article className="msg-row is-assistant">
+                <div className="msg-bubble is-thinking">
+                  Directing visual scene and explanation…
+                </div>
+              </article>
+            )}
+            <div ref={threadEndRef} />
+          </section>
+
+          <footer className="docked-composer-wrap">
+            <ClaudeComposer
+              value={draft}
+              onChange={setDraft}
+              onSubmit={() => void runPrompt(draft)}
+              onOpenSketch={() => setModalMode('sketch')}
+              onOpenCamera={() => setModalMode('snap')}
+              disabled={busy}
+              placeholder="Ask a follow-up, switch topics (e.g. calculus, biology), or attach a sketch…"
+              attachedPreviewUrl={pendingUploadUrl}
+              onClearAttachment={() => setPendingUploadUrl(null)}
+            />
+          </footer>
+        </main>
       )}
 
-      <main>
-        {view === 'shelf' && (
-          <section className="panel">
-            <div className="hero-card">
-              <img className="hero-avatar" src={companion.textureDataUrl} alt={companion.name} />
-              <div>
-                <h1>Meet {companion.name}</h1>
-                <p className="muted small">
-                  Draw your friend on real paper, then snap any class note, equation, circuit, or doodle to bring your ink to life.
-                </p>
-              </div>
-            </div>
+      {modalMode === 'sketch' &&
+        (renderSketchModal ? (
+          renderSketchModal(
+            (cutout) => {
+              setModalMode('none');
+              void runPrompt(draft || 'Explain or animate my sketch', {
+                imageDataUrl: cutout.uploadJpegDataUrl,
+                cutoutPreview: cutout.neonDataUrl || cutout.rgbaDataUrl,
+              });
+            },
+            () => setModalMode('none'),
+          )
+        ) : (
+          <div className="legacy-modal" role="dialog" aria-label="Sketch">
+            <SketchPad
+              mode="page"
+              onCancel={() => setModalMode('none')}
+              onConfirm={(p) => {
+                setModalMode('none');
+                void runPrompt(p.userNote || draft || 'Explain or animate my sketch', {
+                  imageDataUrl: p.cutout.uploadJpegDataUrl,
+                  cutoutPreview: p.cutout.neonDataUrl || p.cutout.rgbaDataUrl,
+                  rawUrl: p.rawCropDataUrl,
+                });
+              }}
+            />
+          </div>
+        ))}
 
-            <div className="row wrap">
-              <button className="btn primary grow" onClick={() => setView('snap_page')}>
-                Snap / Draw Page
-              </button>
-              <button className="btn grow" onClick={() => setView('snap_companion')}>
-                Draw / Redraw Friend
-              </button>
-            </div>
-
-            <h3>Companion Voice & Persona</h3>
-            <div className="persona-strip" role="radiogroup" aria-label="Companion persona">
-              {BUILTIN_PERSONAS.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={persona.id === p.id}
-                  className={`chip-btn persona-chip ${persona.id === p.id ? 'active' : ''}`}
-                  style={persona.id === p.id ? { borderColor: p.accentColor, color: p.accentColor } : undefined}
-                  onClick={() => {
-                    primeAudioContext();
-                    setPersonaId(p.id);
-                  }}
-                >
-                  <span>{p.name}</span>
-                  <small className="muted">{p.voiceName}</small>
-                </button>
-              ))}
-            </div>
-
-            <h3>Try Sample Notebook Pages (1-Tap Demo)</h3>
-            <div className="sample-grid">
-              {SAMPLE_FIXTURES.map((fx) => (
-                <button key={fx.id} className="sample-card" onClick={() => openSample(fx)}>
-                  <img src={fx.paperSvgDataUrl} alt={fx.label} />
-                  <strong>{fx.label}</strong>
-                  <small className="muted">{fx.subtitle}</small>
-                </button>
-              ))}
-            </div>
-
-            {pages.length > 0 && (
-              <>
-                <h3>Your Living Notebook ({pages.length})</h3>
-                <div className="sample-grid">
-                  {pages.map((p) => (
-                    <button
-                      key={p.id}
-                      className="sample-card"
-                      onClick={() => applySceneTransition(p.scene, p.rawPhotoDataUrl, p.cutoutDataUrl, 'replace')}
-                    >
-                      <img src={p.cutoutDataUrl} alt={p.title} />
-                      <strong>{p.title}</strong>
-                      <small className="muted">{p.intent}</small>
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-          </section>
-        )}
-
-        {(view === 'snap_companion' || view === 'snap_page') && (
-          <SnapCropper
-            mode={view === 'snap_companion' ? 'companion' : 'page'}
-            onCancel={() => setView('shelf')}
-            onConfirm={(p) => void handleConfirmSnap(p)}
-          />
-        )}
-
-        {view === 'stage' && active && (
-          <LivingStage
-            scene={active.scene}
-            companion={companion}
-            persona={persona}
-            rawPhotoUrl={active.rawPhotoUrl}
-            cutoutUrl={active.cutoutUrl}
-            memories={memories}
-            online={online}
-            onBack={() => setView('shelf')}
-          />
-        )}
-      </main>
+      {modalMode === 'snap' &&
+        (renderSnapModal ? (
+          renderSnapModal(
+            (cutout, rawUrl) => {
+              setModalMode('none');
+              void runPrompt(draft || 'Explain this notebook page visually', {
+                imageDataUrl: cutout.uploadJpegDataUrl,
+                cutoutPreview: cutout.neonDataUrl || cutout.rgbaDataUrl,
+                rawUrl,
+              });
+            },
+            () => setModalMode('none'),
+          )
+        ) : (
+          <div className="legacy-modal" role="dialog" aria-label="Snap a notebook page">
+            <SnapCropper
+              mode="page"
+              onCancel={() => setModalMode('none')}
+              onConfirm={(p) => {
+                setModalMode('none');
+                void runPrompt(p.userNote || draft || 'Explain this notebook page visually', {
+                  imageDataUrl: p.cutout.uploadJpegDataUrl,
+                  cutoutPreview: p.cutout.neonDataUrl || p.cutout.rgbaDataUrl,
+                  rawUrl: p.rawCropDataUrl,
+                });
+              }}
+            />
+          </div>
+        ))}
     </div>
   );
-}
+};
+
+export default App;
