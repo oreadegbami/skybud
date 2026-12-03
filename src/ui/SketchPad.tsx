@@ -1,10 +1,16 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react';
 import type { InkCutout, SceneIntent } from '../core/schema';
 import { primeAudioContext } from '../ai/client';
+import {
+  NOTEBOOK_INITIAL_HEIGHT,
+  NOTEBOOK_MAX_HEIGHT,
+  NOTEBOOK_WIDTH,
+  computeStrokeCropBounds,
+  fitWithinMaxEdge,
+  growNotebookHeight,
+} from '../vision/notebookCanvas';
 import { buildStrokeCutout, countInkPixels, MIN_INK_PIXELS, type Stroke } from '../vision/strokeCutout';
 
-const PAD_W = 480;
-const PAD_H = 320;
 const PENS = [
   { id: 'biro', label: 'Blue Biro', color: '#1e3a8a' },
   { id: 'black', label: 'Black Pen', color: '#111827' },
@@ -23,7 +29,7 @@ function paintPaper(ctx: CanvasRenderingContext2D, w: number, h: number) {
   ctx.fillRect(0, 0, w, h);
   ctx.strokeStyle = 'rgba(56, 189, 248, 0.32)';
   ctx.lineWidth = 1;
-  for (let y = 36; y < h; y += 24) {
+  for (let y = 36; y < h; y += 28) {
     ctx.beginPath();
     ctx.moveTo(0, y + 0.5);
     ctx.lineTo(w, y + 0.5);
@@ -31,8 +37,8 @@ function paintPaper(ctx: CanvasRenderingContext2D, w: number, h: number) {
   }
   ctx.strokeStyle = 'rgba(244, 63, 94, 0.35)';
   ctx.beginPath();
-  ctx.moveTo(42.5, 0);
-  ctx.lineTo(42.5, h);
+  ctx.moveTo(54.5, 0);
+  ctx.lineTo(54.5, h);
   ctx.stroke();
 }
 
@@ -80,6 +86,7 @@ export function SketchPad({ mode, onCancel, onConfirm }: Props) {
   const strokeLayer = useRef<HTMLCanvasElement | null>(null);
   const strokesRef = useRef<Stroke[]>([]);
   const liveRef = useRef<Stroke | null>(null);
+  const [padHeight, setPadHeight] = useState(NOTEBOOK_INITIAL_HEIGHT);
   const [pen, setPen] = useState<(typeof PENS)[number]['id']>('biro');
   const [eraser, setEraser] = useState(false);
   const [size, setSize] = useState<keyof typeof SIZES>('thin');
@@ -90,46 +97,60 @@ export function SketchPad({ mode, onCancel, onConfirm }: Props) {
 
   if (!strokeLayer.current && typeof document !== 'undefined') {
     const c = document.createElement('canvas');
-    c.width = PAD_W;
-    c.height = PAD_H;
+    c.width = NOTEBOOK_WIDTH;
+    c.height = NOTEBOOK_INITIAL_HEIGHT;
     strokeLayer.current = c;
   }
 
-  const composite = useCallback(() => {
-    const view = viewRef.current;
-    const layer = strokeLayer.current;
-    if (!view || !layer) return;
-    const ctx = view.getContext('2d')!;
-    paintPaper(ctx, PAD_W, PAD_H);
-    ctx.drawImage(layer, 0, 0);
-  }, []);
+  const composite = useCallback(
+    (h: number = padHeight) => {
+      const view = viewRef.current;
+      const layer = strokeLayer.current;
+      if (!view || !layer) return;
+      const ctx = view.getContext('2d')!;
+      paintPaper(ctx, NOTEBOOK_WIDTH, h);
+      ctx.drawImage(layer, 0, 0);
+    },
+    [padHeight],
+  );
 
-  const repaintLayer = useCallback(() => {
-    const layer = strokeLayer.current;
-    if (!layer) return;
-    const lctx = layer.getContext('2d', { willReadFrequently: true })!;
-    lctx.clearRect(0, 0, PAD_W, PAD_H);
-    for (const st of strokesRef.current) paintStroke(lctx, st);
-    if (liveRef.current) paintStroke(lctx, liveRef.current);
-    composite();
-  }, [composite]);
+  const repaintLayer = useCallback(
+    (h: number = padHeight) => {
+      const layer = strokeLayer.current;
+      if (!layer) return;
+      if (layer.width !== NOTEBOOK_WIDTH || layer.height !== h) {
+        layer.width = NOTEBOOK_WIDTH;
+        layer.height = h;
+      }
+      const lctx = layer.getContext('2d', { willReadFrequently: true })!;
+      lctx.clearRect(0, 0, NOTEBOOK_WIDTH, h);
+      for (const st of strokesRef.current) paintStroke(lctx, st);
+      if (liveRef.current) paintStroke(lctx, liveRef.current);
+      composite(h);
+    },
+    [composite, padHeight],
+  );
 
-  const refreshInk = useCallback(() => {
-    const layer = strokeLayer.current;
-    if (!layer) return;
-    const data = layer.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, PAD_W, PAD_H).data;
-    setInkPixels(countInkPixels(data));
-  }, []);
+  const refreshInk = useCallback(
+    (h: number = padHeight) => {
+      const layer = strokeLayer.current;
+      if (!layer) return;
+      const data = layer.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, NOTEBOOK_WIDTH, h).data;
+      setInkPixels(countInkPixels(data));
+    },
+    [padHeight],
+  );
 
+  // Preserve all existing strokes whenever padHeight expands
   useEffect(() => {
-    composite();
-  }, [composite]);
+    repaintLayer(padHeight);
+  }, [padHeight, repaintLayer]);
 
   const toPad = (e: PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     return {
-      x: ((e.clientX - rect.left) / rect.width) * PAD_W,
-      y: ((e.clientY - rect.top) / rect.height) * PAD_H,
+      x: ((e.clientX - rect.left) / rect.width) * NOTEBOOK_WIDTH,
+      y: ((e.clientY - rect.top) / rect.height) * padHeight,
     };
   };
 
@@ -145,13 +166,12 @@ export function SketchPad({ mode, onCancel, onConfirm }: Props) {
     const live = liveRef.current;
     if (!live) return;
     e.preventDefault();
-    // Coalesced events keep fast finger/stylus strokes dense on mobile
     const native = e.nativeEvent as globalThis.PointerEvent;
     const evts = typeof native.getCoalescedEvents === 'function' ? native.getCoalescedEvents() : [];
     const rect = e.currentTarget.getBoundingClientRect();
     const pts = (evts.length ? evts : [native]).map((ev) => ({
-      x: ((ev.clientX - rect.left) / rect.width) * PAD_W,
-      y: ((ev.clientY - rect.top) / rect.height) * PAD_H,
+      x: ((ev.clientX - rect.left) / rect.width) * NOTEBOOK_WIDTH,
+      y: ((ev.clientY - rect.top) / rect.height) * padHeight,
     }));
     for (const p of pts) {
       const prev = live.points[live.points.length - 1];
@@ -166,8 +186,24 @@ export function SketchPad({ mode, onCancel, onConfirm }: Props) {
     liveRef.current = null;
     strokesRef.current = [...strokesRef.current, live];
     setStrokeCount(strokesRef.current.length);
+
+    // Auto-expand vertically if user writes near the bottom edge
+    const maxStrokeY = Math.max(...live.points.map((p) => p.y));
+    if (maxStrokeY > padHeight - 72 && padHeight < NOTEBOOK_MAX_HEIGHT) {
+      const nextH = growNotebookHeight(padHeight);
+      setPadHeight(nextH);
+      repaintLayer(nextH);
+      refreshInk(nextH);
+      return;
+    }
+
     repaintLayer();
     refreshInk();
+  };
+
+  const expandPage = () => {
+    if (padHeight >= NOTEBOOK_MAX_HEIGHT) return;
+    setPadHeight((h) => growNotebookHeight(h));
   };
 
   const undo = () => {
@@ -188,17 +224,49 @@ export function SketchPad({ mode, onCancel, onConfirm }: Props) {
     const layer = strokeLayer.current;
     if (!layer) return;
     primeAudioContext();
-    const data = layer.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, PAD_W, PAD_H).data;
-    const result = buildStrokeCutout(data, PAD_W, PAD_H, strokesRef.current, {
+
+    // Tight-crop around meaningful ink and cap max edge at <= 1024px
+    const bounds = computeStrokeCropBounds(strokesRef.current, NOTEBOOK_WIDTH, padHeight) ?? {
+      x: 0,
+      y: 0,
+      w: NOTEBOOK_WIDTH,
+      h: padHeight,
+    };
+    const { w: outW, h: outH } = fitWithinMaxEdge(bounds.w, bounds.h, 1024);
+
+    const croppedStroke = document.createElement('canvas');
+    croppedStroke.width = outW;
+    croppedStroke.height = outH;
+    const csCtx = croppedStroke.getContext('2d', { willReadFrequently: true })!;
+    csCtx.drawImage(layer, bounds.x, bounds.y, bounds.w, bounds.h, 0, 0, outW, outH);
+    const data = csCtx.getImageData(0, 0, outW, outH).data;
+
+    const scaleX = outW / bounds.w;
+    const scaleY = outH / bounds.h;
+    const croppedStrokes: Stroke[] = strokesRef.current.map((st) => ({
+      ...st,
+      points: st.points.map((p) => ({
+        x: (p.x - bounds.x) * scaleX,
+        y: (p.y - bounds.y) * scaleY,
+      })),
+    }));
+
+    const result = buildStrokeCutout(data, outW, outH, croppedStrokes, {
       png: rgbaToPng,
       compositeJpeg: () => {
         const c = document.createElement('canvas');
-        c.width = PAD_W; // 480 <= 1024px upload cap
-        c.height = PAD_H;
+        c.width = outW;
+        c.height = outH;
         const ctx = c.getContext('2d')!;
-        paintPaper(ctx, PAD_W, PAD_H);
-        ctx.drawImage(layer, 0, 0);
-        return c.toDataURL('image/jpeg', 0.86);
+        paintPaper(ctx, outW, outH);
+        ctx.drawImage(croppedStroke, 0, 0);
+        const MAX_JPEG_BYTES = 300 * 1024;
+        let url = c.toDataURL('image/jpeg', 0.84);
+        for (const q of [0.72, 0.6, 0.48]) {
+          if (Math.ceil((url.length * 3) / 4) <= MAX_JPEG_BYTES) break;
+          url = c.toDataURL('image/jpeg', q);
+        }
+        return url;
       },
     });
     if (!result) return;
@@ -254,21 +322,34 @@ export function SketchPad({ mode, onCancel, onConfirm }: Props) {
         <button type="button" className="tool-btn" onClick={clear} disabled={strokeCount === 0}>
           Clear
         </button>
+        <button
+          type="button"
+          className="tool-btn"
+          onClick={expandPage}
+          disabled={padHeight >= NOTEBOOK_MAX_HEIGHT}
+          title="Expand notebook page vertically"
+        >
+          + More Space
+        </button>
       </div>
 
-      <canvas
-        ref={viewRef}
-        className="sketch-pad"
-        width={PAD_W}
-        height={PAD_H}
-        onPointerDown={onDown}
-        onPointerMove={onMove}
-        onPointerUp={onUp}
-        onPointerCancel={onUp}
-        aria-label="Scribble pad"
-      />
+      <div className="sketch-scroll">
+        <canvas
+          ref={viewRef}
+          className="sketch-pad"
+          width={NOTEBOOK_WIDTH}
+          height={padHeight}
+          onPointerDown={onDown}
+          onPointerMove={onMove}
+          onPointerUp={onUp}
+          onPointerCancel={onUp}
+          aria-label="Expandable notebook pad"
+        />
+      </div>
       <small className="muted">
-        {ready ? `${inkPixels} ink px · ready` : 'Draw with your finger, mouse, or stylus. Paper is optional!'}
+        {ready
+          ? `${inkPixels} ink px · ${NOTEBOOK_WIDTH}×${padHeight}px page · ready`
+          : 'Draw with your finger, mouse, or stylus. Tap "+ More Space" for longer notes.'}
       </small>
 
       {mode === 'page' && (
