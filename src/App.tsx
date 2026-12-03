@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import {
   defaultStickmanRig,
+  resolveNextScene,
   type CharacterRig,
   type InkCutout,
   type LivingScene,
   type NotebookPage,
   type SceneIntent,
+  type VisualAction,
 } from './core/schema';
 import { SAMPLE_FIXTURES, type SampleFixture } from './core/sampleFixtures';
 import {
@@ -71,6 +73,27 @@ export function App() {
     void refreshStore();
   }, []);
 
+  const applySceneTransition = (
+    incoming: LivingScene | null,
+    rawPhotoUrl: string,
+    cutoutUrl: string,
+    actionOverride?: VisualAction,
+  ) => {
+    const currentScene = active?.scene ?? null;
+    const resolved = resolveNextScene(currentScene, incoming, actionOverride ?? incoming?.visualAction);
+    if (!resolved) {
+      setActive(null);
+      setView('shelf');
+      return;
+    }
+    if (active && resolved === active.scene) {
+      setView('stage');
+      return;
+    }
+    setActive({ scene: resolved, rawPhotoUrl, cutoutUrl });
+    setView('stage');
+  };
+
   const openSample = (fx: SampleFixture) => {
     primeAudioContext();
     if (fx.intent === 'character') {
@@ -78,12 +101,7 @@ export function App() {
       setCompanion(rig);
       void saveCompanion(rig);
     }
-    setActive({
-      scene: fx.scene,
-      rawPhotoUrl: fx.paperSvgDataUrl,
-      cutoutUrl: fx.cutoutSvgDataUrl,
-    });
-    setView('stage');
+    applySceneTransition(fx.scene, fx.paperSvgDataUrl, fx.cutoutSvgDataUrl, 'replace');
   };
 
   const handleConfirmSnap = async (payload: {
@@ -102,20 +120,17 @@ export function App() {
         const wakeScene: LivingScene = {
           version: 1,
           intent: 'character',
+          visualAction: 'replace',
           title: `${rig.name} Wakes Up`,
-          objects: [{ id: 'self', label: rig.name, bbox: [0.2, 0.15, 0.6, 0.7], role: 'ragdoll' }],
+          objects: [{ id: 'self', label: rig.name, bbox: [0.2, 0.15, 0.6, 0.7], role: 'character' }],
           steps: [
             { op: 'emote', mood: 'hype', durationMs: 900 },
             { op: 'speak', text: rig.personality.greeting },
           ],
+          simulation: 'none',
           memorySummary: `Created hand-drawn companion ${rig.name}.`,
         };
-        setActive({
-          scene: wakeScene,
-          rawPhotoUrl: payload.rawCropDataUrl,
-          cutoutUrl: payload.cutout.neonDataUrl,
-        });
-        setView('stage');
+        applySceneTransition(wakeScene, payload.rawCropDataUrl, payload.cutout.neonDataUrl);
         return;
       }
 
@@ -139,12 +154,7 @@ export function App() {
       };
       await saveNotebookPage(page);
       await refreshStore();
-      setActive({
-        scene,
-        rawPhotoUrl: payload.rawCropDataUrl,
-        cutoutUrl: payload.cutout.neonDataUrl,
-      });
-      setView('stage');
+      applySceneTransition(scene, payload.rawCropDataUrl, payload.cutout.neonDataUrl);
     } finally {
       setBusyMsg('');
     }
@@ -181,7 +191,7 @@ export function App() {
               <div>
                 <h1>Meet {companion.name}</h1>
                 <p className="muted small">
-                  Draw your friend on real paper, then snap any class note, circuit, truck, or journal entry to bring your ink to life.
+                  Draw your friend on real paper, then snap any class note, equation, circuit, or doodle to bring your ink to life.
                 </p>
               </div>
             </div>
@@ -214,10 +224,7 @@ export function App() {
                     <button
                       key={p.id}
                       className="sample-card"
-                      onClick={() => {
-                        setActive({ scene: p.scene, rawPhotoUrl: p.rawPhotoDataUrl, cutoutUrl: p.cutoutDataUrl });
-                        setView('stage');
-                      }}
+                      onClick={() => applySceneTransition(p.scene, p.rawPhotoDataUrl, p.cutoutDataUrl, 'replace')}
                     >
                       <img src={p.cutoutDataUrl} alt={p.title} />
                       <strong>{p.title}</strong>

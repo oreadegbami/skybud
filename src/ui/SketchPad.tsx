@@ -85,7 +85,7 @@ export function SketchPad({ mode, onCancel, onConfirm }: Props) {
   const [size, setSize] = useState<keyof typeof SIZES>('thin');
   const [strokeCount, setStrokeCount] = useState(0);
   const [inkPixels, setInkPixels] = useState(0);
-  const [intent, setIntent] = useState<SceneIntent>(mode === 'companion' ? 'character' : 'study_note');
+  const [intent, setIntent] = useState<SceneIntent>(mode === 'companion' ? 'character' : 'explainer');
   const [userNote, setUserNote] = useState('');
 
   if (!strokeLayer.current && typeof document !== 'undefined') {
@@ -276,10 +276,9 @@ export function SketchPad({ mode, onCancel, onConfirm }: Props) {
           <div className="intent-row">
             {(
               [
-                ['study_note', 'Study Note'],
-                ['circuit', 'Circuit Lab'],
-                ['toybox', 'Vehicle / Toy'],
-                ['journal_card', 'Journal / Heart'],
+                ['explainer', 'Explainer / Math / RLC'],
+                ['story_scene', 'Story / Doodle'],
+                ['character', 'Character'],
               ] as const
             ).map(([k, label]) => (
               <button
@@ -295,7 +294,11 @@ export function SketchPad({ mode, onCancel, onConfirm }: Props) {
           <input
             className="text-input"
             placeholder={
-              intent === 'circuit' ? 'Optional note: e.g. Explain this RLC circuit' : 'Optional note: What did you draw or want explained?'
+              intent === 'explainer'
+                ? 'Optional note: e.g. 2x + 4 = 8 or Explain this RLC circuit'
+                : intent === 'story_scene'
+                  ? 'Optional note: What story or doodle did you draw?'
+                  : 'Optional note: Describe your character'
             }
             value={userNote}
             onChange={(e) => setUserNote(e.target.value)}
