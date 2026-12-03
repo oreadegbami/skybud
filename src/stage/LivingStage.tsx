@@ -7,12 +7,14 @@ import type {
   MotionStyle,
   ParticleKind,
 } from '../core/schema';
+import { BUILTIN_PERSONAS, type PersonaProfile } from '../core/personas';
 import { solveSeriesRlcMna } from '../sim/circuitMna';
 import { primeAudioContext, sendChatTurn, speakCompanion } from '../ai/client';
 
 interface Props {
   scene: LivingScene;
   companion: CharacterRig;
+  persona?: PersonaProfile;
   rawPhotoUrl: string;
   cutoutUrl: string;
   memories: string[];
@@ -84,8 +86,9 @@ function getParticleColor(kind: ParticleKind): string {
   }
 }
 
-export function LivingStage({ scene, companion, rawPhotoUrl, cutoutUrl, memories, online, onBack }: Props) {
+export function LivingStage({ scene, companion, persona = BUILTIN_PERSONAS[0], rawPhotoUrl, cutoutUrl, memories, online, onBack }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const voiceName = persona.voiceName;
   const [stepIdx, setStepIdx] = useState(0);
   const [speech, setSpeech] = useState('');
   const [chatInput, setChatInput] = useState('');
@@ -222,7 +225,7 @@ export function LivingStage({ scene, companion, rawPhotoUrl, cutoutUrl, memories
         break;
       case 'speak':
         setSpeech(step.caption || step.text);
-        speakCompanion(step.text, online);
+        speakCompanion(step.text, online, voiceName);
         break;
       case 'animateObject':
         st.animTargetId = step.targetId;
@@ -294,7 +297,7 @@ export function LivingStage({ scene, companion, rawPhotoUrl, cutoutUrl, memories
         }));
         break;
     }
-  }, [scene, stepIdx, online]);
+  }, [scene, stepIdx, online, voiceName]);
 
   // Main 60 FPS Living Canvas Loop (Canvas 2D)
   useEffect(() => {
@@ -681,7 +684,7 @@ export function LivingStage({ scene, companion, rawPhotoUrl, cutoutUrl, memories
     });
     charState.current.mood = mood;
     setSpeech(reply);
-    speakCompanion(reply, online);
+    speakCompanion(reply, online, voiceName);
     setChatBusy(false);
   };
 
@@ -691,7 +694,7 @@ export function LivingStage({ scene, companion, rawPhotoUrl, cutoutUrl, memories
         <div>
           <h2>{scene.title}</h2>
           <small className="muted">
-            Companion: <b>{companion.name}</b> · {online ? 'Online AI' : 'Offline Engine'}
+            Companion: <b>{companion.name}</b> · Voice: <b>{persona.name}</b> ({voiceName}) · {online ? 'Online AI' : 'Offline Engine'}
           </small>
         </div>
         <div className="row">

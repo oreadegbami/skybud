@@ -10,6 +10,7 @@ import {
   type VisualAction,
 } from './core/schema';
 import { SAMPLE_FIXTURES, type SampleFixture } from './core/sampleFixtures';
+import { BUILTIN_PERSONAS, type PersonaProfile } from './core/personas';
 import {
   getLatestCompanion,
   getRecentMemories,
@@ -50,6 +51,8 @@ export function App() {
   const [companion, setCompanion] = useState<CharacterRig>(() =>
     defaultStickmanRig(SAMPLE_FIXTURES[0].cutoutSvgDataUrl, 'Sky'),
   );
+  const [personaId, setPersonaId] = useState<string>(BUILTIN_PERSONAS[0].id);
+  const persona: PersonaProfile = BUILTIN_PERSONAS.find((p) => p.id === personaId) ?? BUILTIN_PERSONAS[0];
   const [pages, setPages] = useState<NotebookPage[]>([]);
   const [memories, setMemories] = useState<string[]>([]);
   const [active, setActive] = useState<{
@@ -141,6 +144,12 @@ export function App() {
         memories,
         companionName: companion.name,
         online,
+        persona: {
+          name: persona.name,
+          directive: persona.directive,
+          speakingStyle: persona.speakingStyle,
+        },
+        activeSceneTitle: active?.scene.title,
       });
 
       const page: NotebookPage = {
@@ -165,7 +174,7 @@ export function App() {
       <header className="topbar">
         <button className="brand" onClick={() => setView('shelf')}>
           <span className="dot" />
-          <strong>SKY</strong>MATE <small>v0.2</small>
+          <strong>SKY</strong>MATE <small>v1.1</small>
         </button>
         <button
           className={`mode-pill ${online ? 'on' : 'off'}`}
@@ -203,6 +212,27 @@ export function App() {
               <button className="btn grow" onClick={() => setView('snap_companion')}>
                 Draw / Redraw Friend
               </button>
+            </div>
+
+            <h3>Companion Voice & Persona</h3>
+            <div className="persona-strip" role="radiogroup" aria-label="Companion persona">
+              {BUILTIN_PERSONAS.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={persona.id === p.id}
+                  className={`chip-btn persona-chip ${persona.id === p.id ? 'active' : ''}`}
+                  style={persona.id === p.id ? { borderColor: p.accentColor, color: p.accentColor } : undefined}
+                  onClick={() => {
+                    primeAudioContext();
+                    setPersonaId(p.id);
+                  }}
+                >
+                  <span>{p.name}</span>
+                  <small className="muted">{p.voiceName}</small>
+                </button>
+              ))}
             </div>
 
             <h3>Try Sample Notebook Pages (1-Tap Demo)</h3>
@@ -249,6 +279,7 @@ export function App() {
           <LivingStage
             scene={active.scene}
             companion={companion}
+            persona={persona}
             rawPhotoUrl={active.rawPhotoUrl}
             cutoutUrl={active.cutoutUrl}
             memories={memories}
