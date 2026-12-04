@@ -12,6 +12,8 @@ export interface ClaudeComposerProps {
   autoContinue: boolean;
   onToggleAutoContinue: () => void;
   disabled?: boolean;
+  /** Current credit balance, shown next to the send button's cost. */
+  balance?: number;
   placeholder?: string;
   attachedPreviewUrl?: string | null;
   onClearAttachment?: () => void;
@@ -30,6 +32,7 @@ export const ClaudeComposer: React.FC<ClaudeComposerProps> = ({
   autoContinue,
   onToggleAutoContinue,
   disabled = false,
+  balance,
   placeholder = 'Ask anything, explain any diagram, or sketch on paper…',
   attachedPreviewUrl,
   onClearAttachment,
@@ -110,7 +113,8 @@ export const ClaudeComposer: React.FC<ClaudeComposerProps> = ({
                   onClick={() => onChangeMode(m)}
                   title={`${tier.label}: ${tier.subtitle} (${tier.creditCost} cr)`}
                 >
-                  {tier.label} · {tier.creditCost}cr
+                  <span className="mode-name">{tier.label}</span>
+                  <span className="mode-cost">{tier.creditCost}cr</span>
                 </button>
               );
             })}
@@ -122,19 +126,28 @@ export const ClaudeComposer: React.FC<ClaudeComposerProps> = ({
             onClick={onToggleAutoContinue}
             title="Automatically chain multi-chapter animations & voice explanations"
           >
-            <span>{autoContinue ? '∞ Continuous' : '1-Part'}</span>
+            <span>{autoContinue ? '∞ Continuous' : '1 Part'}</span>
           </button>
         </div>
 
-        <button
-          type="button"
-          className="send-btn"
-          disabled={disabled || (!value.trim() && !attachedPreviewUrl)}
-          onClick={onSubmit}
-          aria-label="Send prompt"
-        >
-          {disabled ? '…' : '↑'}
-        </button>
+        <div className="send-cluster">
+          <span
+            className={`send-cost ${balance !== undefined && balance < ANIMATION_TIERS[animationMode].creditCost ? 'is-short' : ''}`}
+            title={balance !== undefined ? `${balance} credits left` : undefined}
+          >
+            {ANIMATION_TIERS[animationMode].creditCost}cr
+            {balance !== undefined && <small> / {balance}</small>}
+          </span>
+          <button
+            type="button"
+            className={`send-btn ${disabled ? 'is-busy' : ''}`}
+            disabled={disabled || (!value.trim() && !attachedPreviewUrl)}
+            onClick={onSubmit}
+            aria-label="Send prompt"
+          >
+            {disabled ? <span className="send-spinner" aria-hidden="true" /> : '↑'}
+          </button>
+        </div>
       </div>
     </div>
   );

@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   addCredits,
   chargeAnimationMode,
-  createCreditWallet,
+  loadPersistedWallet,
+  persistWallet,
   getTierOptionsForWallet,
   type CreditWallet,
 } from './creditMeter';
@@ -42,7 +43,8 @@ export const AnimationLab: React.FC<AnimationLabProps> = ({
   const [mode, setMode] = useState<AnimationMode>(initialMode);
   const [personaId, setPersonaId] = useState<string>('sky');
   const [voiceOn, setVoiceOn] = useState<boolean>(false);
-  const [wallet, setWallet] = useState<CreditWallet>(() => createCreditWallet(initialCredits));
+  const [wallet, setWallet] = useState<CreditWallet>(() => loadPersistedWallet(Math.max(initialCredits, 40)));
+  useEffect(() => persistWallet(wallet), [wallet]);
   const [notice, setNotice] = useState<string | null>(null);
 
   const spec = useMemo(() => buildShowcaseSpec(topic, mode), [topic, mode]);

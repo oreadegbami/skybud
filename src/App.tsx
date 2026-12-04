@@ -11,7 +11,10 @@ import {
   appendTimelineChapter,
   chargeAnimationMode,
   ContinuousLessonStage,
-  createCreditWallet,
+  addCredits,
+  ANIMATION_TIERS,
+  loadPersistedWallet,
+  persistWallet,
   refundTransaction,
   type AnimationMode,
   type AnimationTimelineSpec,
@@ -29,6 +32,7 @@ import { StudyMarkdown } from './ui/StudyMarkdown';
 import { ClaudeComposer } from './ui/ClaudeComposer';
 import { PersonaPicker } from './ui/PersonaPicker';
 import { SnapDrawDrawer } from './ui/SnapDrawDrawer';
+import { ThinkingCard } from './ui/ThinkingCard';
 
 interface ThreadMessage {
   id: string;
@@ -39,9 +43,13 @@ interface ThreadMessage {
   source?: 'online' | 'offline';
   /** Shown under a fallback answer: why Live AI was skipped and that credits came back. */
   notice?: string;
+  /** Lets a fallback answer offer "Try Live AI again" with the same prompt. */
+  retry?: { prompt: string; mode: AnimationMode };
 }
 
 interface QuickStarter {
+  icon: string;
+  subject: string;
   label: string;
   prompt: string;
   recommendedMode: AnimationMode;
@@ -49,22 +57,30 @@ interface QuickStarter {
 
 const STARTERS: QuickStarter[] = [
   {
+    icon: '∫',
+    subject: 'Maths',
     label: 'Teach me calculus visually',
     prompt: 'Teach me calculus visually — show slope, tangent line, and power rule on f(x) = x^2',
     recommendedMode: 'ultra',
   },
   {
-    label: 'Chemistry of attachment (Cutaway)',
+    icon: '♡',
+    subject: 'Neuroscience',
+    label: 'The chemistry of love',
     prompt: 'Explain the neurochemistry of love and attachment from the VTA to dopamine and oxytocin',
     recommendedMode: 'pro',
   },
   {
-    label: 'Series RLC circuit transient',
+    icon: 'Ω',
+    subject: 'Circuits',
+    label: 'Series RLC transient',
     prompt: 'Explain a series RLC circuit transient response, damping ratio, and energy oscillation',
     recommendedMode: 'ultra',
   },
   {
-    label: 'How mitochondria produce ATP',
+    icon: '⚡',
+    subject: 'Biology',
+    label: 'How mitochondria make ATP',
     prompt: 'Explain how mitochondria produce ATP during aerobic vs anaerobic respiration',
     recommendedMode: 'plus',
   },
@@ -76,7 +92,11 @@ export const App: React.FC = () => {
   const [voiceEnabled, setVoiceEnabled] = useState<boolean>(true);
   const [animationMode, setAnimationMode] = useState<AnimationMode>('ultra');
   const [autoContinue, setAutoContinue] = useState<boolean>(true);
-  const [wallet, setWallet] = useState<CreditWallet>(() => createCreditWallet(40));
+  const [wallet, setWallet] = useState<CreditWallet>(() => loadPersistedWallet(40));
+  useEffect(() => persistWallet(wallet), [wallet]);
+  /** Bumps on every new lesson / new thread so late chapter responses can't leak into it. */
+  const lessonIdRef = useRef(0);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const [activeTimeline, setActiveTimeline] = useState<AnimationTimelineSpec | null>(null);
   const [chapterMeta, setChapterMeta] = useState<ContinuousChapterMetadata>({
@@ -151,6 +171,21 @@ export const App: React.FC = () => {
     const modeToUse = opts?.modeOverride ?? animationMode;
     if (!cleanText && !imageToSend) return;
 
+    const cost = ANIMATION_TIERS[modeToUse].creditCost;
+    if (wallet.balance < cost) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `a_nocr_${Date.now()}`,
+          role: 'assistant',
+          text: `You need ${cost} cr for ${ANIMATION_TIERS[modeToUse].label} and have ${wallet.balance} cr. Switch to a lighter mode or top up your demo credits.`,
+          source: 'offline',
+        },
+      ]);
+      return;
+    }
+
+    lessonIdRef.current += 1;
     primeAudioContext();
     stopSpeaking();
 
@@ -212,6 +247,7 @@ export const App: React.FC = () => {
           notice: res.usedFallback
             ? `${describeFallbackReason(res.fallbackReason)}${chargedTxId ? ' Your credits were refunded.' : ''}`
             : undefined,
+          retry: res.usedFallback && cleanText ? { prompt: cleanText, mode: modeToUse } : undefined,
         },
       ]);
 
@@ -223,7 +259,8 @@ export const App: React.FC = () => {
 
   // Seamless background chapter continuation for continuous lectures
   const handleRequestNextChapter = useCallback(async () => {
-    if (!activeTimeline || !chapterMeta.hasMoreChapters || isFetchingNextChapter) return;
+    if (!activeTimeline || !chapterMeta.hasMoreChapters || isFetchingNextChapter || busy) return;
+    const lessonId = lessonIdRef.current;
     const nextIdx = chapterMeta.chapterIndex + 1;
     const nextPrompt =
       chapterMeta.nextChapterPrompt ||
@@ -238,6 +275,9 @@ export const App: React.FC = () => {
         persona: activePersona,
         activeSceneTitle: activeTimeline.title,
       });
+
+      // The user started a new lesson or thread while this chapter was loading: drop it.
+      if (lessonId !== lessonIdRef.current) return;
 
       // A busy/offline fallback would just replay the local Chapter 1 preview.
       // Don't append it — keep "Continue Now" so the user can retry Live AI.
@@ -285,9 +325,22 @@ export const App: React.FC = () => {
     } finally {
       setIsFetchingNextChapter(false);
     }
-  }, [activeTimeline, chapterMeta, isFetchingNextChapter, activePersona]);
+  }, [activeTimeline, chapterMeta, isFetchingNextChapter, activePersona, busy]);
+
+  const handleCopy = async (m: ThreadMessage) => {
+    try {
+      await navigator.clipboard.writeText(m.text);
+      setCopiedId(m.id);
+      window.setTimeout(() => setCopiedId((c) => (c === m.id ? null : c)), 1600);
+    } catch {
+      /* clipboard blocked */
+    }
+  };
+
+  const handleTopUp = () => setWallet((w) => addCredits(w, 40));
 
   const handleNewThread = () => {
+    lessonIdRef.current += 1;
     stopSpeaking();
     setActiveTimeline(null);
     setCutoutUrl(undefined);
@@ -343,23 +396,44 @@ export const App: React.FC = () => {
               onChangeMode={setAnimationMode}
               autoContinue={autoContinue}
               onToggleAutoContinue={() => setAutoContinue((a) => !a)}
+              balance={wallet.balance}
               disabled={busy}
               attachedPreviewUrl={pendingUploadUrl}
               onClearAttachment={() => setPendingUploadUrl(null)}
             />
 
-            <div className="starter-pills" aria-label="Example prompts">
+            <div className="starter-grid" aria-label="Example lessons">
               {STARTERS.map((s) => (
                 <button
                   key={s.label}
                   type="button"
-                  className="starter-pill"
+                  className="starter-card"
+                  disabled={busy}
                   onClick={() => void runPrompt(s.prompt, { modeOverride: s.recommendedMode })}
                 >
-                  {s.label}
+                  <span className="starter-icon" aria-hidden="true">{s.icon}</span>
+                  <span className="starter-text">
+                    <span className="starter-subject">{s.subject}</span>
+                    <span className="starter-label">{s.label}</span>
+                  </span>
+                  <span className="starter-cost">
+                    {ANIMATION_TIERS[s.recommendedMode].label} · {ANIMATION_TIERS[s.recommendedMode].creditCost}cr
+                  </span>
                 </button>
               ))}
             </div>
+
+            <p className="home-footnote">
+              {wallet.balance} demo credits · Plus 1 · Pro 3 · Ultra 7 · Continuous chapters are free
+              {wallet.balance < 7 && (
+                <>
+                  {' · '}
+                  <button type="button" className="link-btn" onClick={handleTopUp}>
+                    Top up demo credits
+                  </button>
+                </>
+              )}
+            </p>
           </div>
         </main>
       ) : (
@@ -421,15 +495,40 @@ export const App: React.FC = () => {
                     </div>
                   )}
                   {m.notice && <div className="fallback-note">{m.notice}</div>}
+                  {m.role === 'assistant' && (
+                    <div className="msg-actions">
+                      {m.retry && (
+                        <button
+                          type="button"
+                          className="msg-action is-primary"
+                          disabled={busy}
+                          onClick={() => void runPrompt(m.retry!.prompt, { modeOverride: m.retry!.mode })}
+                        >
+                          ↻ Try Live AI again
+                        </button>
+                      )}
+                      {m.text.includes('need') && m.id.startsWith('a_nocr_') && (
+                        <button type="button" className="msg-action is-primary" onClick={handleTopUp}>
+                          + 40 demo credits
+                        </button>
+                      )}
+                      {m.sceneTitle && (
+                        <button type="button" className="msg-action" onClick={() => void handleCopy(m)}>
+                          {copiedId === m.id ? '✓ Copied' : 'Copy notes'}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               </article>
             ))}
 
             {busy && (
               <article className="msg-row is-assistant">
-                <div className="msg-bubble is-thinking">
-                  Directing continuous visual beats and deep derivation…
-                </div>
+                <ThinkingCard
+                  personaName={activePersona.name}
+                  modeLabel={`${ANIMATION_TIERS[animationMode].label.toUpperCase()} · ${ANIMATION_TIERS[animationMode].creditCost}cr`}
+                />
               </article>
             )}
             <div ref={threadEndRef} />
@@ -446,6 +545,7 @@ export const App: React.FC = () => {
               onChangeMode={setAnimationMode}
               autoContinue={autoContinue}
               onToggleAutoContinue={() => setAutoContinue((a) => !a)}
+              balance={wallet.balance}
               disabled={busy}
               placeholder="Ask a follow-up, switch topics, or attach a sketch…"
               attachedPreviewUrl={pendingUploadUrl}

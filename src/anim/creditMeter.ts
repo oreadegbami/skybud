@@ -115,3 +115,37 @@ export function getTierOptionsForWallet(wallet: CreditWallet): TierOptionCard[] 
     affordable: canAffordMode(wallet, mode),
   }));
 }
+
+/** Shared localStorage key so `/` and `?lab` see the same demo balance. */
+export const CREDIT_STORAGE_KEY = 'skybud.wallet.v1';
+
+export function loadPersistedWallet(initialBalance = 40): CreditWallet {
+  try {
+    if (typeof localStorage === 'undefined') return createCreditWallet(initialBalance);
+    const raw = localStorage.getItem(CREDIT_STORAGE_KEY);
+    if (!raw) return createCreditWallet(initialBalance);
+    const parsed = JSON.parse(raw) as Partial<CreditWallet>;
+    if (typeof parsed.balance !== 'number' || !Number.isFinite(parsed.balance)) {
+      return createCreditWallet(initialBalance);
+    }
+    return {
+      balance: Math.max(0, Math.floor(parsed.balance)),
+      totalSpent: Math.max(0, Math.floor(parsed.totalSpent ?? 0)),
+      history: Array.isArray(parsed.history) ? parsed.history.slice(-30) : [],
+    };
+  } catch {
+    return createCreditWallet(initialBalance);
+  }
+}
+
+export function persistWallet(wallet: CreditWallet): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(
+      CREDIT_STORAGE_KEY,
+      JSON.stringify({ ...wallet, history: wallet.history.slice(-30) }),
+    );
+  } catch {
+    /* storage full or blocked: keep the in-memory wallet */
+  }
+}
