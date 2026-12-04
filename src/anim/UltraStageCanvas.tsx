@@ -9,7 +9,7 @@ import {
 } from './camera';
 import { renderCutawayOverlays } from './cutawayRenderer';
 import { computeIkStickmanPose, renderIkStickman } from './ikStickman';
-import { AnimationTimelineClock } from './timeline';
+import { AnimationTimelineClock, isSpecExtension } from './timeline';
 import { renderPhysicsTokens } from './tokenRenderer';
 import {
   ANIMATION_TIERS,
@@ -68,7 +68,14 @@ export const UltraStageCanvas: React.FC<UltraStageCanvasProps> = ({
   }, [stickmanColor]);
 
   useEffect(() => {
-    clockRef.current.setSpec(spec, true);
+    const clock = clockRef.current;
+    if (isSpecExtension(clock.getSpec(), spec)) {
+      // Continuous chapter appended: keep the playhead where it is.
+      clock.updateSpec(spec);
+      setIsPlaying(clock.isPlaying());
+      return;
+    }
+    clock.setSpec(spec, true);
     camRef.current = createCameraRigState();
     setIsPlaying(true);
     setTimeMs(0);

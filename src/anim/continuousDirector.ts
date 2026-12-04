@@ -26,6 +26,7 @@ export function appendTimelineChapter(
   baseSpec: AnimationTimelineSpec,
   incomingBeats: RawBeatInput[],
   options?: {
+    chapterIndex?: number;
     chapterTitle?: string;
     extraTokens?: AnimationTimelineSpec['initialTokens'];
   },
@@ -33,12 +34,15 @@ export function appendTimelineChapter(
   if (incomingBeats.length === 0) return baseSpec;
 
   const existingCount = baseSpec.beats.length;
+  const chapterNo = (options?.chapterIndex ?? 0) || existingCount;
   let cursorMs = baseSpec.totalDurationMs;
 
   const appended = incomingBeats.slice(0, 18).map((b, idx) => {
     const dur = Math.max(400, Math.min(12_000, Math.round(b.durationMs ?? 1800)));
     const beat = {
-      id: b.id || `ch_beat_${existingCount + idx + 1}`,
+      // Always unique: chapter beats from the model reuse ids like "b1", which
+      // made findIndex() resolve to Chapter 1 beats (frozen caption, stalled chaining).
+      id: `ch${chapterNo}_${existingCount + idx + 1}_${String(b.id || 'beat').slice(0, 16)}`,
       startMs: cursorMs,
       durationMs: dur,
       action: b.action,
@@ -211,7 +215,7 @@ export function buildLocalContinuousLesson(
       : []),
     {
       durationMs: 2200,
-      speechText: 'Connect to live AI to stream deeper multi-chapter derivations and custom diagrams.',
+      speechText: 'Ask again in a moment for the full live lecture with deeper derivations and custom diagrams.',
       caption: 'Ready for next chapter or follow-up question',
       action: {
         type: 'equation_step',
@@ -241,7 +245,7 @@ export function buildLocalContinuousLesson(
 
   return {
     spec,
-    deepExplanation: `### Overview: ${cleanTitle}\n\nSkyBud is currently using the local visual engine. Reconnect or verify your Gemini API key in Vercel to generate full multi-chapter technical derivations, custom curves, and beat-by-beat voice narration for **${cleanTitle}**.`,
+    deepExplanation: `### ${cleanTitle}\n\nThis is SkyBud's quick local preview. The full multi-chapter derivation, custom curves and beat-by-beat narration come from Live AI. Ask again in a minute and SkyBud will try Live AI first.`,
     chapterMeta: {
       chapterIndex: 1,
       chapterTitle: 'Part 1: Overview',

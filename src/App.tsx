@@ -12,12 +12,20 @@ import {
   chargeAnimationMode,
   ContinuousLessonStage,
   createCreditWallet,
+  refundTransaction,
   type AnimationMode,
   type AnimationTimelineSpec,
   type ContinuousChapterMetadata,
   type CreditWallet,
 } from './anim';
-import { directScene, primeAudioContext, speakCompanion, stopSpeaking } from './ai/client';
+import {
+  describeFallbackReason,
+  directScene,
+  primeAudioContext,
+  speakCompanion,
+  stopSpeaking,
+} from './ai/client';
+import { StudyMarkdown } from './ui/StudyMarkdown';
 import { ClaudeComposer } from './ui/ClaudeComposer';
 import { PersonaPicker } from './ui/PersonaPicker';
 import { SnapDrawDrawer } from './ui/SnapDrawDrawer';
@@ -29,6 +37,8 @@ interface ThreadMessage {
   sceneTitle?: string;
   modeBadge?: string;
   source?: 'online' | 'offline';
+  /** Shown under a fallback answer: why Live AI was skipped and that credits came back. */
+  notice?: string;
 }
 
 interface QuickStarter {
@@ -145,6 +155,7 @@ export const App: React.FC = () => {
     stopSpeaking();
 
     const charged = chargeAnimationMode(wallet, modeToUse, cleanText || 'Visual Sketch');
+    const chargedTxId = charged.ok ? charged.transaction?.id : undefined;
     if (charged.ok) {
       setWallet(charged.wallet);
     }
@@ -176,8 +187,13 @@ export const App: React.FC = () => {
         activeSceneTitle: activeTimeline?.title,
       });
 
+      // Never charge for a local fallback: refund the upfront credits.
+      if (res.usedFallback && chargedTxId) {
+        setWallet((w) => refundTransaction(w, chargedTxId));
+      }
+
       setActiveTimeline(res.timeline);
-      setChapterMeta(res.chapterMeta);
+      setChapterMeta(res.usedFallback ? { ...res.chapterMeta, hasMoreChapters: false } : res.chapterMeta);
       setStageExpanded(true);
       setStatusLabel(res.source);
       setCutoutUrl(imageToSend);
@@ -189,8 +205,13 @@ export const App: React.FC = () => {
           role: 'assistant',
           text: res.deepExplanation,
           sceneTitle: res.timeline.title,
-          modeBadge: `${modeToUse.toUpperCase()} · ${res.timeline.beats.length} beats`,
+          modeBadge: res.usedFallback
+            ? 'LOCAL PREVIEW'
+            : `${modeToUse.toUpperCase()} · ${res.timeline.beats.length} beats`,
           source: res.source,
+          notice: res.usedFallback
+            ? `${describeFallbackReason(res.fallbackReason)}${chargedTxId ? ' Your credits were refunded.' : ''}`
+            : undefined,
         },
       ]);
 
@@ -218,9 +239,27 @@ export const App: React.FC = () => {
         activeSceneTitle: activeTimeline.title,
       });
 
+      // A busy/offline fallback would just replay the local Chapter 1 preview.
+      // Don't append it — keep "Continue Now" so the user can retry Live AI.
+      // Chained chapters are free: the upfront 1/3/7 cr covers the whole lesson.
+      if (res.usedFallback) {
+        setChapterMeta((m) => ({ ...m, hasMoreChapters: true }));
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `a_chfail_${Date.now()}`,
+            role: 'assistant',
+            text: `Part ${nextIdx} isn't ready yet. ${describeFallbackReason(res.fallbackReason).replace(', so this is a quick local version.', '.')} Tap "Continue Now" to try again.`,
+            source: 'offline',
+          },
+        ]);
+        return;
+      }
+
       setActiveTimeline((prev) =>
         prev
           ? appendTimelineChapter(prev, res.timeline.beats, {
+              chapterIndex: nextIdx,
               extraTokens: res.timeline.initialTokens,
             })
           : res.timeline,
@@ -372,11 +411,16 @@ export const App: React.FC = () => {
                       {m.modeBadge && <span className="msg-mode-tag">{m.modeBadge}</span>}
                     </div>
                   )}
-                  <div className="msg-prose">
-                    {m.text.split('\n\n').map((para, idx) => (
-                      <p key={idx}>{para}</p>
-                    ))}
-                  </div>
+                  {m.role === 'assistant' ? (
+                    <StudyMarkdown text={m.text} />
+                  ) : (
+                    <div className="msg-prose">
+                      {m.text.split('\n\n').map((para, idx) => (
+                        <p key={idx}>{para}</p>
+                      ))}
+                    </div>
+                  )}
+                  {m.notice && <div className="fallback-note">{m.notice}</div>}
                 </div>
               </article>
             ))}

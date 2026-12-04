@@ -15,7 +15,7 @@ import {
   type ContinuousChapterMetadata,
 } from '../anim';
 
-const DIRECT_TIMEOUT_MS = 28_000;
+const DIRECT_TIMEOUT_MS = 48_000;
 const SHORT_TIMEOUT_MS = 15_000;
 
 let sharedAudioCtx: AudioContext | null = null;
@@ -71,9 +71,28 @@ export interface DirectSceneResponse {
   usedFallback: boolean;
   source: 'online' | 'offline';
   model: string;
+  /** Why the live director was skipped: busy (503/429), parse, timeout, no_key, network… */
+  fallbackReason?: string;
 }
 
-function buildLocalFallbackResponse(req: DirectSceneRequest): DirectSceneResponse {
+export function describeFallbackReason(reason?: string): string {
+  switch (reason) {
+    case 'busy':
+      return 'Live AI is busy right now (free Gemini tier limit), so this is a quick local version.';
+    case 'no_key':
+      return 'Live AI is not configured on this server, so this is a quick local version.';
+    case 'timeout':
+      return 'Live AI took too long to answer, so this is a quick local version.';
+    case 'parse':
+      return 'Live AI sent back a garbled lesson, so this is a quick local version.';
+    case 'network':
+      return "Couldn't reach SkyBud's server, so this is a quick local version.";
+    default:
+      return 'Live AI is unavailable right now, so this is a quick local version.';
+  }
+}
+
+function buildLocalFallbackResponse(req: DirectSceneRequest, fallbackReason = 'unknown'): DirectSceneResponse {
   const mode: AnimationMode = req.animationMode ?? 'ultra';
   const prompt = (req.userNote || req.activeSceneTitle || 'Visual Concept Breakdown').trim();
   const local = buildLocalContinuousLesson(prompt, mode);
@@ -85,9 +104,10 @@ function buildLocalFallbackResponse(req: DirectSceneRequest): DirectSceneRespons
     deepExplanation: local.deepExplanation,
     replyText: local.deepExplanation,
     chapterMeta: local.chapterMeta,
-    usedFallback: false,
+    usedFallback: true,
     source: 'offline',
     model: 'local-anim-engine',
+    fallbackReason,
   };
 }
 
@@ -122,7 +142,7 @@ export async function directScene(req: DirectSceneRequest): Promise<DirectSceneR
     });
 
     if (!res.ok) {
-      return buildLocalFallbackResponse(req);
+      return buildLocalFallbackResponse(req, res.status === 429 ? 'busy' : 'network');
     }
 
     const data = (await res.json()) as {
@@ -134,11 +154,12 @@ export async function directScene(req: DirectSceneRequest): Promise<DirectSceneR
       nextChapterPrompt?: string;
       usedFallback?: boolean;
       model?: string;
+      fallbackReason?: string;
     };
 
     const parsedTimeline = AnimationTimelineSpecSchema.safeParse(data.timeline);
     if (data.usedFallback || !parsedTimeline.success) {
-      return buildLocalFallbackResponse(req);
+      return buildLocalFallbackResponse(req, data.fallbackReason ?? (data.usedFallback ? 'unknown' : 'parse'));
     }
 
     const { scene } = parseLivingScene(data.scene, req.intentHint ?? 'explainer');
@@ -160,10 +181,11 @@ export async function directScene(req: DirectSceneRequest): Promise<DirectSceneR
       },
       usedFallback: false,
       source: 'online',
-      model: data.model || 'gemini-2.5-flash',
+      model: data.model || 'gemini',
     };
-  } catch {
-    return buildLocalFallbackResponse(req);
+  } catch (err) {
+    const aborted = err instanceof DOMException && err.name === 'AbortError';
+    return buildLocalFallbackResponse(req, aborted ? 'timeout' : 'network');
   } finally {
     window.clearTimeout(timer);
   }

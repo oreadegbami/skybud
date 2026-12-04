@@ -7,7 +7,7 @@ import {
   renderFloorStageBackdrop,
   stepSpringCamera,
 } from './camera';
-import { AnimationTimelineClock } from './timeline';
+import { AnimationTimelineClock, isSpecExtension } from './timeline';
 import {
   ANIMATION_TIERS,
   type AnimationTimelineSpec,
@@ -49,7 +49,14 @@ export const PlusStageCanvas: React.FC<PlusStageCanvasProps> = ({
   }, [onBeatEnter]);
 
   useEffect(() => {
-    clockRef.current.setSpec(spec, true);
+    const clock = clockRef.current;
+    if (isSpecExtension(clock.getSpec(), spec)) {
+      // Continuous chapter appended: keep the playhead where it is.
+      clock.updateSpec(spec);
+      setIsPlaying(clock.isPlaying());
+      return;
+    }
+    clock.setSpec(spec, true);
     camRef.current = createCameraRigState();
     setIsPlaying(true);
     setTimeMs(0);

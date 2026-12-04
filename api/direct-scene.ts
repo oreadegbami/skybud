@@ -2,15 +2,26 @@ import type { GoogleGenAI } from '@google/genai';
 import { checkRateLimit, getGeminiClient, MODELS as SHARED_MODELS } from './_lib/gemini.js';
 import { sanitizeLivingScene } from './_lib/sanitizeScene.js';
 import { sanitizeTimelineResponse } from './_lib/sanitizeTimeline.js';
+import { classifyModelError, isRetryable, parseModelJson, type DirectorFailure } from './_lib/parseModelJson.js';
 import type { AnimationMode } from '../src/anim/types.js';
 import type { SceneIntent } from '../src/core/schema.js';
 
-// gemini-2.5-* return 404 on this key (retired). Order: director (env, default
-// gemini-3.8-flash) -> gemini-3-flash-preview -> chat (env, default gemini-3.5-flash-lite).
-const MODELS = [SHARED_MODELS.director, 'gemini-3-flash-preview', SHARED_MODELS.chat].filter(
+// Free-tier friendly order: the model that reliably answers on a free key goes
+// first (GEMINI_PRIMARY_MODEL, default = chat model gemini-3.5-flash-lite), then
+// the stronger director models as opportunistic upgrades. gemini-2.5-* are 404.
+const PRIMARY_MODEL = process.env.GEMINI_PRIMARY_MODEL || SHARED_MODELS.chat;
+const MODELS = [PRIMARY_MODEL, SHARED_MODELS.director, 'gemini-3-flash-preview', SHARED_MODELS.chat].filter(
   (m, i, a) => m && a.indexOf(m) === i,
 );
-const PER_MODEL_TIMEOUT_MS = 18_000;
+const PER_MODEL_TIMEOUT_MS = 20_000;
+/** Whole request budget, so users never wait a minute for a fallback. */
+const TOTAL_BUDGET_MS = 40_000;
+const RETRY_BACKOFF_MS = [900, 2200];
+
+/** Models that returned 404 on this key; skipped for the life of the instance. */
+const deadModels = new Set<string>();
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 interface DirectSceneBody {
   imageDataUrl?: string;
@@ -58,6 +69,8 @@ CONTINUOUS LECTURE & DEPTH RULES (CRITICAL):
    - "action": concrete visual choreography synced to that sentence.
 3. If the topic has deeper layers (e.g. derivations, applications, edge cases) and this is Chapter 1 or 2, set "hasMoreChapters": true and provide a specific "nextChapterPrompt" so the client can seamlessly chain the next chapter without user interruption.
 4. If an image is attached, inspect the handwriting or diagram carefully first; if ink is unreadable, say so honestly instead of guessing.
+5. JSON ESCAPING: inside JSON strings every LaTeX backslash MUST be doubled (write "\\\\frac{a}{b}", "\\\\int", "\\\\Omega"). Use $...$ for inline math and $$...$$ for display math.
+6. If the request is a short factual question, still answer it fully in deepExplanation first — never just restate the question.
 
 OUTPUT JSON SCHEMA (return ONLY valid JSON, NEVER output null values):
 {
@@ -154,6 +167,7 @@ export async function POST(req: Request): Promise<Response> {
       deepExplanation: 'GEMINI_API_KEY is not configured on this server; using local visual engine.',
       usedFallback: true,
       model: 'offline',
+      fallbackReason: 'no_key',
     }, { status: 200 });
   }
 
@@ -184,41 +198,64 @@ export async function POST(req: Request): Promise<Response> {
   const systemPrompt = buildSystemPrompt(requestedMode, chapterIndex, body.persona);
 
   let lastError = '';
-  for (const model of MODELS) {
-    try {
-      const rawText = await callModelWithTimeout(ai, model, systemPrompt, parts);
-      const parsedJson = JSON.parse(rawText) as Record<string, unknown>;
-      const timelineCandidate = parsedJson.timeline ?? parsedJson;
-      const { spec, usedFallback } = sanitizeTimelineResponse(
-        timelineCandidate,
-        requestedMode,
-        typeof parsedJson.title === 'string' ? parsedJson.title : 'Visual Lesson',
-      );
+  let lastFailure: DirectorFailure = 'unknown';
+  const startedAt = Date.now();
+  const attempts: string[] = [];
 
-      if (!usedFallback && spec) {
-        const deepExplanation =
-          typeof parsedJson.deepExplanation === 'string' && parsedJson.deepExplanation.trim()
-            ? parsedJson.deepExplanation.trim().slice(0, 6000)
-            : spec.beats.map((b) => b.speechText).filter(Boolean).join(' ');
+  outer: for (const model of MODELS) {
+    if (deadModels.has(model)) continue;
+    for (let attempt = 0; attempt <= RETRY_BACKOFF_MS.length; attempt++) {
+      if (Date.now() - startedAt > TOTAL_BUDGET_MS) break outer;
+      try {
+        const rawText = await callModelWithTimeout(ai, model, systemPrompt, parts);
+        if (!rawText.trim()) throw new Error(`${model} returned empty text`);
+        const parsedJson = parseModelJson<Record<string, unknown>>(rawText);
+        const timelineCandidate = parsedJson.timeline ?? parsedJson;
+        const { spec, usedFallback } = sanitizeTimelineResponse(
+          timelineCandidate,
+          requestedMode,
+          typeof parsedJson.title === 'string' ? parsedJson.title : 'Visual Lesson',
+        );
 
-        const { scene } = sanitizeLivingScene(null, body.intentHint ?? 'explainer');
-        return Response.json({
-          scene,
-          timeline: spec,
-          deepExplanation,
-          replyText: deepExplanation,
-          hasMoreChapters: Boolean(parsedJson.hasMoreChapters) && chapterIndex < 3,
-          nextChapterPrompt:
-            typeof parsedJson.nextChapterPrompt === 'string'
-              ? parsedJson.nextChapterPrompt.slice(0, 240)
-              : undefined,
-          usedFallback: false,
-          model,
-        }, { status: 200 });
+        if (!usedFallback && spec) {
+          const deepExplanation =
+            typeof parsedJson.deepExplanation === 'string' && parsedJson.deepExplanation.trim()
+              ? parsedJson.deepExplanation.trim().slice(0, 6000)
+              : spec.beats.map((b) => b.speechText).filter(Boolean).join(' ');
+
+          const { scene } = sanitizeLivingScene(null, body.intentHint ?? 'explainer');
+          return Response.json({
+            scene,
+            timeline: spec,
+            deepExplanation,
+            replyText: deepExplanation,
+            hasMoreChapters: Boolean(parsedJson.hasMoreChapters) && chapterIndex < 3,
+            nextChapterPrompt:
+              typeof parsedJson.nextChapterPrompt === 'string'
+                ? parsedJson.nextChapterPrompt.slice(0, 240)
+                : undefined,
+            usedFallback: false,
+            model,
+            attempts: attempts.length + 1,
+          }, { status: 200 });
+        }
+        throw new Error(`${model} returned empty timeline beats`);
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : String(err);
+        lastFailure = classifyModelError(lastError);
+        attempts.push(`${model}:${lastFailure}`);
+        if (lastFailure === 'not_found') {
+          deadModels.add(model);
+          continue outer;
+        }
+        if (isRetryable(lastFailure) && attempt < RETRY_BACKOFF_MS.length) {
+          await sleep(RETRY_BACKOFF_MS[attempt]);
+          continue;
+        }
+        // A parse failure is worth one more sample from the same model.
+        if (lastFailure === 'parse' && attempt === 0) continue;
+        continue outer;
       }
-      lastError = `${model} returned empty timeline beats`;
-    } catch (err) {
-      lastError = err instanceof Error ? err.message : String(err);
     }
   }
 
@@ -230,6 +267,8 @@ export async function POST(req: Request): Promise<Response> {
     replyText: 'Running local continuous animation engine.',
     usedFallback: true,
     model: 'fallback',
-    debugReason: lastError.slice(0, 140),
+    fallbackReason: lastFailure,
+    attempts,
+    debugReason: lastError.slice(0, 200),
   }, { status: 200 });
 }

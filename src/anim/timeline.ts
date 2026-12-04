@@ -193,6 +193,27 @@ export class AnimationTimelineClock {
     this.lastNotifiedBeatIdx = -1;
   }
 
+  /**
+   * Swap in an extended spec (e.g. a continuous-lecture chapter appended onto the
+   * current one) WITHOUT snapping the playhead back to 0. The playhead keeps its
+   * beat index and offset within that beat, even if beats were re-timed. If the
+   * old spec had finished, playback resumes into the new beats.
+   */
+  updateSpec(next: AnimationTimelineSpec): void {
+    const prev = this.spec;
+    const wasFinished = this.timeMs >= prev.totalDurationMs || !this.playing;
+    const frame = evaluateTimelineAt(prev, this.timeMs);
+    const idx = Math.max(0, frame.activeBeatIndex);
+    const prevBeat = prev.beats[idx];
+    const offset = prevBeat ? Math.max(0, this.timeMs - prevBeat.startMs) : 0;
+    const nextBeat = next.beats[Math.min(idx, next.beats.length - 1)];
+    this.spec = next;
+    this.timeMs = nextBeat
+      ? clampNum(nextBeat.startMs + Math.min(offset, nextBeat.durationMs), 0, next.totalDurationMs)
+      : 0;
+    if (wasFinished && next.totalDurationMs > prev.totalDurationMs) this.playing = true;
+  }
+
   isPlaying(): boolean {
     return this.playing;
   }
@@ -265,4 +286,19 @@ export class AnimationTimelineClock {
   getMode(): AnimationMode {
     return this.spec.mode;
   }
+}
+
+
+/**
+ * True when `next` is `prev` with more beats appended (same lesson, same mode,
+ * same leading beat ids) — i.e. a continuous chapter append, not a new lesson.
+ */
+export function isSpecExtension(
+  prev: AnimationTimelineSpec | null | undefined,
+  next: AnimationTimelineSpec,
+): boolean {
+  if (!prev || prev === next) return false;
+  if (prev.mode !== next.mode) return false;
+  if (next.beats.length <= prev.beats.length) return false;
+  return prev.beats.every((b, i) => next.beats[i]?.id === b.id);
 }
