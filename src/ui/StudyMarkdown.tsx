@@ -26,6 +26,13 @@ function renderMath(tex: string, displayMode: boolean): string {
   }
 }
 
+function standsAlone(all: string, offset: number, length: number): boolean {
+  const lineStart = all.lastIndexOf('\n', offset - 1) + 1;
+  const nl = all.indexOf('\n', offset + length);
+  const lineEnd = nl === -1 ? all.length : nl;
+  return !all.slice(lineStart, offset).trim() && !all.slice(offset + length, lineEnd).trim();
+}
+
 /** Replace math with placeholders first so markdown rules never touch LaTeX. */
 function protectMath(src: string, store: string[]): string {
   const put = (html: string) => {
@@ -33,8 +40,14 @@ function protectMath(src: string, store: string[]): string {
     return `\u0000M${store.length - 1}\u0000`;
   };
   return src
-    .replace(/\$\$([\s\S]+?)\$\$/g, (_, t) => put(renderMath(t.trim(), true)))
-    .replace(/\\\[([\s\S]+?)\\\]/g, (_, t) => put(renderMath(t.trim(), true)))
+    // $$…$$ / \[…\] alone on their line are display math; inside a sentence they render inline
+    // so models that write "Formally, $$V = IR$$, it says…" don't break the paragraph.
+    .replace(/\$\$([\s\S]+?)\$\$/g, (m, t, off: number, all: string) =>
+      put(renderMath(t.trim(), standsAlone(all, off, m.length))),
+    )
+    .replace(/\\\[([\s\S]+?)\\\]/g, (m, t, off: number, all: string) =>
+      put(renderMath(t.trim(), standsAlone(all, off, m.length))),
+    )
     .replace(/\\\(([\s\S]+?)\\\)/g, (_, t) => put(renderMath(t.trim(), false)))
     .replace(/(^|[^\\$])\$([^\n$]+?)\$/g, (_, pre, t) => pre + put(renderMath(t.trim(), false)));
 }

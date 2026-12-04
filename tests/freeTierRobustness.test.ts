@@ -95,6 +95,13 @@ describe('StudyMarkdown', () => {
     expect(html).not.toContain('$$');
   });
 
+  it('renders $$…$$ inline when it sits inside a sentence', () => {
+    const html = renderStudyMarkdown('Formally stated as $$V = IR$$, it dictates the flow.');
+    expect(html).not.toContain('katex-display');
+    expect(html).toContain('katex');
+    expect(renderStudyMarkdown('$$V = IR$$')).toContain('katex-display');
+  });
+
   it('escapes HTML from model output', () => {
     expect(renderStudyMarkdown('<script>alert(1)</script>')).not.toContain('<script>');
   });
