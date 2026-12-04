@@ -45,6 +45,34 @@ function mapStagePoint(
  * Renders all active whiteboard layers (axes, self-tracing curves with fractional tip
  * interpolation, spring pop-in nodes, and collision-free arrows with energy pulses).
  */
+/**
+ * Finds a spot for a free-floating text label that doesn't collide with labels
+ * already drawn this frame. Tries the preferred spot, then steps down/up in
+ * line-height increments, staying inside the stage. Pure, so it's unit-tested.
+ */
+export function placeLabelAvoiding(
+  preferred: RectBox,
+  placed: RectBox[],
+  bounds: RectBox,
+  step = 15,
+): RectBox {
+  const hits = (r: RectBox) =>
+    placed.some(
+      (o) => r.x < o.x + o.w + 4 && r.x + r.w + 4 > o.x && r.y < o.y + o.h + 2 && r.y + r.h + 2 > o.y,
+    );
+  const clampX = (x: number) => Math.min(Math.max(bounds.x + 2, x), bounds.x + bounds.w - preferred.w - 2);
+  const clampY = (y: number) => Math.min(Math.max(bounds.y + 2, y), bounds.y + bounds.h - preferred.h - 2);
+  const base = { ...preferred, x: clampX(preferred.x), y: clampY(preferred.y) };
+  if (!hits(base)) return base;
+  for (let i = 1; i <= 12; i += 1) {
+    for (const dir of [1, -1]) {
+      const cand = { ...base, y: clampY(base.y + dir * i * step) };
+      if (!hits(cand)) return cand;
+    }
+  }
+  return base;
+}
+
 export function renderWhiteboardLayers(
   ctx: CanvasRenderingContext2D,
   layers: EvaluatedTimelineFrame['whiteboardLayers'],
@@ -76,6 +104,18 @@ export function renderWhiteboardLayers(
     y: vp.y,
     w: vp.width,
     h: vp.height,
+  };
+  /** Text labels drawn so far this frame (axis + curve labels), for de-overlapping. */
+  const placedLabels: RectBox[] = [];
+  const drawFreeLabel = (text: string, x: number, baselineY: number, align: 'left' | 'right') => {
+    const w = ctx.measureText(text).width;
+    const h = 13;
+    const left = align === 'right' ? x - w : x;
+    const box = placeLabelAvoiding({ x: left, y: baselineY - h + 2, w, h }, placedLabels, stageBounds);
+    placedLabels.push(box);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText(text, box.x, box.y + h - 2);
   };
 
   for (let layerIdx = 0; layerIdx < layers.length; layerIdx++) {
@@ -128,10 +168,8 @@ export function renderWhiteboardLayers(
           ctx.globalAlpha = clamp01((drawT - 0.65) / 0.35);
           ctx.fillStyle = 'rgba(243, 241, 234, 0.72)';
           ctx.font = '500 11px ui-monospace, SFMono-Regular, Menlo, monospace';
-          ctx.textAlign = 'right';
-          ctx.fillText(el.xLabel, origin.x + aw, origin.y + 16);
-          ctx.textAlign = 'left';
-          ctx.fillText(el.yLabel, origin.x - 6, origin.y - ah - 7);
+          drawFreeLabel(el.xLabel, origin.x + aw, origin.y + 16, 'right');
+          drawFreeLabel(el.yLabel, origin.x - 6, origin.y - ah - 7, 'left');
         }
         ctx.restore();
       } else if (el.kind === 'curve' && el.points.length >= 2) {
@@ -195,10 +233,9 @@ export function renderWhiteboardLayers(
           ctx.globalAlpha = clamp01((smoothT - 0.65) / 0.35);
           ctx.fillStyle = el.color;
           ctx.font = '600 11.5px ui-monospace, SFMono-Regular, Menlo, monospace';
-          ctx.textAlign = 'left';
           const lx = Math.min(vp.x + vp.width - 115, tip.x + 7);
           const ly = Math.max(vp.y + 14, tip.y - 7);
-          ctx.fillText(el.label, lx, ly);
+          drawFreeLabel(el.label, lx, ly, 'left');
         }
         ctx.restore();
       } else if (el.kind === 'arrow') {
